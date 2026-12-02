@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/PrivateRag.Api/PrivateRag.Api.csproj" />
+    <Project Path="src/PrivateRag.Application/PrivateRag.Application.csproj" />
+    <Project Path="src/PrivateRag.Domain/PrivateRag.Domain.csproj" />
+    <Project Path="src/PrivateRag.Infrastructure/PrivateRag.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/PrivateRag.Api.Tests/PrivateRag.Api.Tests.csproj" />
+  </Folder>
+</Solution>

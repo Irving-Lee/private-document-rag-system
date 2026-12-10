@@ -1,4 +1,5 @@
 using PrivateRag.Infrastructure;
+using PrivateRag.Application.Configuration;   // add to the using block
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -7,6 +8,9 @@ const string FrontendCorsPolicy = "FrontendCorsPolicy";
 builder.Services.AddControllers();
 builder.Services.AddSwaggerGen();
 builder.Services.AddInfrastructure(builder.Configuration);
+
+builder.Services.Configure<DocumentStorageOptions>(
+    builder.Configuration.GetSection(DocumentStorageOptions.SectionName));
 
 builder.Services.AddCors(options =>
 {

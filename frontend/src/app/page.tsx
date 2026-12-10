@@ -1,6 +1,7 @@
-"use client";
+﻿"use client";
 
 import { useCallback, useEffect, useState } from "react";
+import DocumentsSection from "@/components/DocumentsSection";
 import {
   API_BASE_URL,
   fetchDatabaseStatus,
@@ -39,8 +40,12 @@ export default function HomePage() {
     );
   }, []);
 
-  useEffect(() => {
-    void load();
+   useEffect(() => {
+    const timeoutId = window.setTimeout(() => {
+      void load();
+    }, 0);
+
+    return () => window.clearTimeout(timeoutId);
   }, [load]);
 
   return (
@@ -57,9 +62,9 @@ export default function HomePage() {
         <article className="card">
           <h2>Backend API</h2>
           <p className="endpoint">{API_BASE_URL}/health</p>
-          {health.state === "loading" && <p className="muted">Checking…</p>}
+          {health.state === "loading" && <p className="muted">Checkingâ€¦</p>}
           {health.state === "error" && (
-            <p className="bad">Unreachable — {health.message}</p>
+            <p className="bad">Unreachable â€” {health.message}</p>
           )}
           {health.state === "ok" && (
             <>
@@ -73,9 +78,9 @@ export default function HomePage() {
         <article className="card">
           <h2>Database</h2>
           <p className="endpoint">{API_BASE_URL}/api/system/database-status</p>
-          {database.state === "loading" && <p className="muted">Checking…</p>}
+          {database.state === "loading" && <p className="muted">Checkingâ€¦</p>}
           {database.state === "error" && (
-            <p className="bad">Unreachable — {database.message}</p>
+            <p className="bad">Unreachable â€” {database.message}</p>
           )}
           {database.state === "ok" && (
             <>
@@ -96,6 +101,8 @@ export default function HomePage() {
         Refresh status
       </button>
 
+      <DocumentsSection />
+
       <footer className="footer">
         <p className="muted">
           Phase 0 provides the project foundation, health checks, and database
@@ -107,3 +114,4 @@ export default function HomePage() {
     </main>
   );
 }
+

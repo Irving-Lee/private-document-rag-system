@@ -17,3 +17,6 @@ out/
 .env
 .env.local
 .env.*.local
+
+# Local document storage
+storage/

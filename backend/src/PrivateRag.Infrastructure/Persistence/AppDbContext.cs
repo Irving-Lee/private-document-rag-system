@@ -1,14 +1,20 @@
 using Microsoft.EntityFrameworkCore;
+using PrivateRag.Domain.Entities;
 
 namespace PrivateRag.Infrastructure.Persistence;
 
-/// <summary>
-/// Application database context. Phase 0 intentionally defines no entity sets;
-/// document-related entities arrive in a later phase.
-/// </summary>
 public sealed class AppDbContext : DbContext
 {
     public AppDbContext(DbContextOptions<AppDbContext> options) : base(options)
     {
+    }
+
+    public DbSet<Document> Documents => Set<Document>();
+    public DbSet<DocumentContent> DocumentContents => Set<DocumentContent>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.ApplyConfigurationsFromAssembly(typeof(AppDbContext).Assembly);
+        base.OnModelCreating(modelBuilder);
     }
 }

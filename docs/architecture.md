@@ -1,231 +1,437 @@
 # Architecture
 
-## Current architecture
+## 1. Current Architecture
 
-The project currently contains a local development architecture for private
-document ingestion.
+The project currently uses a local development architecture for private document ingestion.
+
+The architecture consists of three main components:
+
+1. **Frontend:** Next.js TypeScript application.
+2. **Backend:** ASP.NET Core Web API.
+3. **Data Layer:** PostgreSQL database and local filesystem storage.
+
+### 1.1 Architecture Diagram
 
 ```mermaid
 flowchart LR
-    Browser[Browser] --> Frontend[Next.js frontend<br/>localhost:3000]
-    Frontend --> Api[ASP.NET Core Web API<br/>localhost:5000]
-    Api --> Db[(PostgreSQL 16<br/>Docker Compose<br/>host port 5433)]
-    Api --> Storage[Local file storage<br/>storage/documents]
-Components
-Frontend
-The frontend is a Next.js TypeScript application.
+    Browser["Browser"]
+    Frontend["Next.js Frontend<br/>localhost:3000"]
+    Api["ASP.NET Core Web API<br/>localhost:5000"]
+    Db[("PostgreSQL 16<br/>Docker Compose<br/>Host Port: 5433")]
+    Storage["Local File Storage<br/>storage/documents"]
 
-Current responsibilities:
+    Browser --> Frontend
+    Frontend --> Api
+    Api --> Db
+    Api --> Storage
+```
 
-Display the project dashboard
-Display backend health status
-Display database status
-Show a note about future RAG features
-Upload supported document files
-List uploaded documents
-Show document ingestion status
-Fetch extracted text on demand
-Display extracted text in a scrollable preview area
-Display upload, extraction, and API error messages
-Delete uploaded documents
-The frontend uses this environment variable when present:
+### 1.2 Component Overview
 
+| Component | Technology | Responsibility |
+|---|---|---|
+| Frontend | Next.js, TypeScript | User interface and document management |
+| Backend | ASP.NET Core Web API | API endpoints, validation, and document processing |
+| Database | PostgreSQL 16 | Document metadata and extracted text |
+| File Storage | Local filesystem | Physical document storage |
+| Containerization | Docker Compose | Local PostgreSQL environment |
 
+---
+
+## 2. Frontend
+
+The frontend is a Next.js application developed using TypeScript.
+
+### 2.1 Current Responsibilities
+
+- Display the project dashboard.
+- Display backend health status.
+- Display database connectivity status.
+- Show a note about future RAG features.
+- Upload supported document files.
+- List uploaded documents.
+- Display document ingestion status.
+- Fetch extracted text on demand.
+- Display extracted text in a scrollable preview area.
+- Display upload, extraction, and API error messages.
+- Delete uploaded documents.
+
+### 2.2 API Configuration
+
+The frontend uses the following environment variable:
+
+```text
 NEXT_PUBLIC_API_BASE_URL
+```
+
 Default local fallback:
 
-
+```text
 http://localhost:5000
-The local frontend runs at:
+```
 
+Local frontend URL:
 
+```text
 http://localhost:3000
-Backend
+```
+
+---
+
+## 3. Backend
+
 The backend is an ASP.NET Core Web API using controller-based endpoints.
 
-Current responsibilities:
+### 3.1 Current Responsibilities
 
-Health endpoint
-Database connectivity endpoint
-Document upload
-Document validation
-Document metadata persistence
-Document text extraction
-Document content retrieval
-Document deletion
-Swagger is available in Development.
+- Health monitoring endpoint.
+- Database connectivity endpoint.
+- Document upload.
+- Document validation.
+- Document metadata persistence.
+- Document text extraction.
+- Document content retrieval.
+- Document deletion.
 
-The local backend runs at:
+Swagger is available in the Development environment.
 
+Local backend URL:
 
+```text
 http://localhost:5000
-Current system endpoints:
+```
 
+### 3.2 System Endpoints
 
-GET /health
-GET /api/system/database-status
-Current document endpoints:
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/health` | Backend health check |
+| GET | `/api/system/database-status` | Database connectivity status |
 
+### 3.3 Document Endpoints
 
-POST   /api/documents/upload
-GET    /api/documents
-GET    /api/documents/{id}
-GET    /api/documents/{id}/content
-DELETE /api/documents/{id}
-Database
-The database is PostgreSQL 16 through Docker Compose.
+| Method | Endpoint | Purpose |
+|---|---|---|
+| POST | `/api/documents/upload` | Upload a document |
+| GET | `/api/documents` | List uploaded documents |
+| GET | `/api/documents/{id}` | Retrieve document metadata |
+| GET | `/api/documents/{id}/content` | Retrieve extracted text |
+| DELETE | `/api/documents/{id}` | Delete a document |
 
-The PostgreSQL container internal port is:
+---
 
+## 4. Database
 
+The database is PostgreSQL 16 hosted through Docker Compose.
+
+### 4.1 PostgreSQL Configuration
+
+Container internal port:
+
+```text
 5432
-On this machine, the PostgreSQL host port is:
+```
 
+Local machine host port:
 
+```text
 5433
-The backend connection string uses port 5433.
+```
+
+Docker Compose port mapping:
+
+```text
+5433:5432
+```
+
+The backend connection string uses host port `5433`.
+
+**Important:** Do not change the PostgreSQL host port back to `5432`.
+
+### 4.2 Stored Data
 
 PostgreSQL stores:
 
-document metadata
-original filename metadata
-generated stored filename metadata
-content type
-extension
-file size
-document processing status
-extraction error messages, when applicable
-extracted text
-Local file storage
-Uploaded files are stored under the repository root:
+- Document metadata.
+- Original filename metadata.
+- Generated stored filename metadata.
+- Content type.
+- File extension.
+- File size.
+- Document processing status.
+- Extraction error messages, when applicable.
+- Extracted document text.
 
+---
 
+## 5. Local File Storage
+
+Uploaded physical documents are stored under the repository root:
+
+```text
 storage/documents
-The storage/ folder is ignored by Git.
+```
 
-Stored filenames are generated safe filenames.
+### 5.1 Storage Rules
 
-Original filenames are metadata only.
-
-Document ingestion flow
-The current ingestion flow is intentionally simple and synchronous:
-
-The user selects a supported file in the frontend.
-The frontend validates obvious client-side constraints such as file extension, empty file, and 10 MB limit.
-The frontend uploads the file to the backend API.
-The backend validates the upload.
-The backend stores the physical file under storage/documents.
-The backend stores document metadata in PostgreSQL.
-The backend extracts text for supported document types.
-The backend stores extracted text in PostgreSQL.
-The frontend refreshes the uploaded document list.
-The user can request extracted text on demand by selecting View text.
-The document list does not include full extracted text. Extracted text is loaded only through the content endpoint when requested.
-
-Supported document types
-The ingestion flow supports:
-
-.txt
-.md
-.pdf
-Maximum upload size:
-
-
-10 MB
-PDF support
-Text-based PDFs are supported through PdfPig.
-
-Current local package note:
-
-
-UglyToad.PdfPig 1.7.0-custom-5
-This package was accepted because restore/build was verified locally.
-
-PDF limitations
-Scanned/image-only PDFs are not supported in Phase 1.
-
-OCR is not included.
-
-If a PDF has no extractable text, it can be marked as failed.
-
-Current phase boundaries
-Phase 0 provided:
-
-project structure
-Next.js frontend
-ASP.NET Core Web API backend
-PostgreSQL Docker Compose setup
-health endpoint
-database status endpoint
-initial dashboard
-initial documentation
-Phase 1 added:
-
-backend document ingestion
-upload validation
-local document storage
-PostgreSQL metadata storage
-PostgreSQL extracted text storage
-text extraction for .txt, .md, and text-based .pdf
-document list/content/delete endpoints
-Phase 2 completed:
-
-frontend document ingestion UI
-upload from browser
-document list/table
-document status display
-extracted text preview
-delete action
-frontend error messages
-Phase 1 documentation completion
-Current exclusions
-The current architecture does not include:
-
-AI chat
-LLM calls
-prompt orchestration
-RAG answer generation
-embeddings
-vector search
-semantic search
-pgvector
-chunking
-citations
-retrieval pipelines
-OCR
-MCP
-authentication
-authorization
-audit logging
-cloud storage
-Azure, AWS, or GCP
-OpenAI, Ollama, Anthropic, LangChain, or Semantic Kernel
-background workers
-queues
-Redis
-Kubernetes
-deployment pipelines
-complex microservices
-MediatR
-CQRS
-Local development notes
-Use the solution file:
-
-
-dotnet build backend/PrivateRag.slnx
-dotnet test backend/PrivateRag.slnx
-Do not use backend/PrivateRag.sln.
-
-Do not change the PostgreSQL host port back to 5432.
-
-Docker Compose should continue mapping:
-
-
-5433:5432
-Uploaded documents should not be committed to Git.
+- The `storage/` directory is ignored by Git.
+- Physical filenames are generated safe filenames.
+- Original filenames are stored as metadata only.
+- Uploaded documents are not committed to source control.
 
 The following paths should not appear in Git status:
 
-
+```text
 storage/
 backend/src/PrivateRag.Api/storage/
+```
+
+---
+
+## 6. Document Ingestion Flow
+
+The current document ingestion flow is intentionally simple and synchronous.
+
+### 6.1 Ingestion Workflow
+
+```mermaid
+flowchart TD
+    A["User selects document"]
+    B["Frontend validates file"]
+    C["Upload to Backend API"]
+    D["Backend validates upload"]
+    E["Store physical file"]
+    F["Persist metadata in PostgreSQL"]
+    G["Extract document text"]
+    H["Persist extracted text"]
+    I["Return upload result"]
+    J["Refresh document list"]
+
+    A --> B
+    B --> C
+    C --> D
+    D --> E
+    E --> F
+    F --> G
+    G --> H
+    H --> I
+    I --> J
+```
+
+### 6.2 Processing Steps
+
+1. The user selects a supported file in the frontend.
+2. The frontend validates obvious client-side constraints:
+   - File extension.
+   - Empty file.
+   - Maximum 10 MB upload size.
+3. The frontend uploads the file to the backend API.
+4. The backend validates the upload.
+5. The backend stores the physical file under `storage/documents`.
+6. The backend stores document metadata in PostgreSQL.
+7. The backend extracts text for supported document types.
+8. The backend stores extracted text in PostgreSQL.
+9. The backend returns the upload result.
+10. The frontend refreshes the uploaded document list.
+
+### 6.3 Extracted Text Retrieval
+
+The document list does not include the full extracted text.
+
+Extracted text is retrieved on demand through:
+
+```http
+GET /api/documents/{id}/content
+```
+
+When the user selects **View Text**, the frontend requests the content endpoint and displays the extracted text in a scrollable preview area.
+
+This avoids transferring the full extracted document content when retrieving the document list.
+
+---
+
+## 7. Supported Document Types
+
+The current ingestion flow supports:
+
+| Extension | Supported | Extraction Method |
+|---|---|---|
+| `.txt` | Yes | Text reading |
+| `.md` | Yes | Text reading |
+| `.pdf` | Yes | PdfPig |
+
+Maximum upload size:
+
+```text
+10 MB
+```
+
+### 7.1 PDF Support
+
+Text-based PDFs are supported through PdfPig.
+
+Current local package:
+
+```text
+UglyToad.PdfPig 1.7.0-custom-5
+```
+
+This package was accepted following local restore and build verification.
+
+### 7.2 PDF Limitations
+
+- Scanned or image-only PDFs are not supported in the current implementation.
+- OCR is not included.
+- PDFs without extractable text can be marked as failed.
+
+---
+
+## 8. Current Phase Boundaries
+
+### 8.1 Phase 0 – Project Foundation
+
+Phase 0 provided:
+
+- Project structure.
+- Next.js frontend.
+- ASP.NET Core Web API backend.
+- PostgreSQL Docker Compose setup.
+- Backend health endpoint.
+- Database status endpoint.
+- Initial dashboard.
+- Initial documentation.
+
+### 8.2 Phase 1 – Backend Document Ingestion
+
+Phase 1 added:
+
+- Backend document ingestion.
+- Upload validation.
+- Local document storage.
+- PostgreSQL metadata storage.
+- PostgreSQL extracted text storage.
+- Text extraction for `.txt`, `.md`, and text-based `.pdf`.
+- Document list endpoint.
+- Document content endpoint.
+- Document deletion endpoint.
+
+### 8.3 Phase 2 – Frontend Document Ingestion UI
+
+Phase 2 completed:
+
+- Frontend document ingestion UI.
+- Document uploads from browser.
+- Document list and table.
+- Document status display.
+- Extracted text preview.
+- Document deletion action.
+- Frontend error messages.
+- Phase 1 documentation completion.
+
+---
+
+## 9. Current Architecture Exclusions
+
+The current architecture intentionally excludes the following capabilities.
+
+### 9.1 AI & RAG
+
+- AI chat.
+- LLM calls.
+- Prompt orchestration.
+- RAG answer generation.
+- Embeddings.
+- Vector search.
+- Semantic search.
+- pgvector.
+- Document chunking.
+- Citations.
+- Retrieval pipelines.
+- OCR.
+- OpenAI.
+- Ollama.
+- Anthropic.
+- LangChain.
+- Semantic Kernel.
+- MCP.
+
+### 9.2 Authentication & Security Operations
+
+- Authentication.
+- Authorization.
+- Audit logging.
+
+### 9.3 Infrastructure & Deployment
+
+- Cloud storage.
+- Azure, AWS, or GCP.
+- Background workers.
+- Message queues.
+- Redis.
+- Kubernetes.
+- Deployment pipelines.
+- Complex microservices.
+
+### 9.4 Architecture Patterns
+
+- MediatR.
+- CQRS.
+
+---
+
+## 10. Local Development Notes
+
+### 10.1 Solution File
+
+Always use the following solution file:
+
+```powershell
+dotnet build backend/PrivateRag.slnx
+dotnet test backend/PrivateRag.slnx
+```
+
+**Do not use:**
+
+```text
+backend/PrivateRag.sln
+```
+
+### 10.2 PostgreSQL Port Configuration
+
+Do not change the PostgreSQL host port back to `5432`.
+
+Docker Compose must continue using:
+
+```text
+5433:5432
+```
+
+### 10.3 Document Storage
+
+Uploaded documents must not be committed to Git.
+
+Ensure the following paths remain excluded:
+
+```text
+storage/
+backend/src/PrivateRag.Api/storage/
+```
+
+---
+
+## 11. Architecture Evolution
+
+The current architecture provides the foundation for future RAG capabilities.
+
+Future architectural enhancements may include:
+
+- Document chunking and preprocessing.
+- Embedding generation.
+- PostgreSQL pgvector integration.
+- Semantic similarity search.
+- Retrieval pipelines.
+- Context-aware LLM responses.
+- Source citations.
+- AI chat interface.
+
+These capabilities are not part of the current implementation and should be introduced in subsequent development phases.

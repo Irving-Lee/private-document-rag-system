@@ -17,147 +17,237 @@ Completed scope:
 - **Database:** PostgreSQL 16 (via Docker Compose), EF Core 11, Npgsql EF Core provider
 - **Storage:** Local filesystem under `storage/documents`
 
-## Repository Structure
+# Private Document RAG System
+
+A locally hosted document ingestion system built with Next.js, ASP.NET Core, and PostgreSQL. The current implementation supports document uploads, text extraction, metadata storage, previewing, and deletion.
+
+## 1. Repository Structure
 
 ```text
 private-document-rag-system/
-  frontend/
-    src/
-      app/
-      components/
-      lib/
-  backend/
-    PrivateRag.slnx
-    src/
-      PrivateRag.Api/
-      PrivateRag.Application/
-      PrivateRag.Domain/
-      PrivateRag.Infrastructure/
-    tests/
-      PrivateRag.Api.Tests/
-  docs/
-  scripts/
-  docker-compose.yml
-  README.md
-Local URLs & PostgreSQL Configuration
-Frontend: http://localhost:3000
+├── frontend/
+│   └── src/
+│       ├── app/
+│       ├── components/
+│       └── lib/
+├── backend/
+│   ├── PrivateRag.slnx
+│   ├── src/
+│   │   ├── PrivateRag.Api/
+│   │   ├── PrivateRag.Application/
+│   │   ├── PrivateRag.Domain/
+│   │   └── PrivateRag.Infrastructure/
+│   └── tests/
+│       └── PrivateRag.Api.Tests/
+├── docs/
+├── scripts/
+├── docker-compose.yml
+└── README.md
+```
 
-Backend: http://localhost:5000 (Swagger available in Development)
+## 2. Local URLs & PostgreSQL Configuration
 
-Backend health: http://localhost:5000/health
+| Service | URL / Configuration |
+|---|---|
+| Frontend | http://localhost:3000 |
+| Backend | http://localhost:5000 |
+| Swagger | Available in Development |
+| Backend Health | http://localhost:5000/health |
+| Database Status | http://localhost:5000/api/system/database-status |
+| PostgreSQL Internal Port | 5432 |
+| PostgreSQL Host Port | 5433 |
 
-Database status: http://localhost:5000/api/system/database-status
+**Important:** Keep the Docker Compose PostgreSQL port mapping as `5433:5432`. Do not revert the host port to 5432.
 
-PostgreSQL container internal port: 5432
+### PostgreSQL Connection String
 
-PostgreSQL host port on this machine: 5433 (keep Docker Compose mapping 5433:5432; do not revert to 5432)
-
-Connection string:
-
-Plaintext
+```text
 Host=localhost;Port=5433;Database=private_rag;Username=appuser;Password=apppassword
-Document Ingestion
-Supported file types: .txt, .md, .pdf
+```
 
-Maximum upload size: 10 MB
+## 3. Document Ingestion
 
-Local storage: storage/documents (ignored by Git)
+### Supported File Types
 
-Filenames: Original filenames are stored as metadata only; stored files use generated safe filenames
+- `.txt`
+- `.md`
+- `.pdf`
 
-PostgreSQL storage: Metadata and extracted text
+### Upload Configuration
 
-PDF extraction: Uses PdfPig (UglyToad.PdfPig 1.7.0-custom-5, accepted after local restore/build verification). Text-based PDFs only—scanned/image-only PDFs are not supported and OCR is not included.
+| Setting | Value |
+|---|---|
+| Maximum upload size | 10 MB |
+| Local storage | `storage/documents` |
+| Git tracking | Storage directory is ignored by Git |
+| Filename handling | Original filenames are stored as metadata |
+| Physical filenames | Generated safe filenames |
+| Metadata storage | PostgreSQL |
+| Extracted text storage | PostgreSQL |
 
-Backend Document Endpoints
-HTTP
-POST   /api/documents/upload
-GET    /api/documents
-GET    /api/documents/{id}
-GET    /api/documents/{id}/content
-DELETE /api/documents/{id}
-Frontend Document Ingestion UI
+### PDF Extraction
+
+PDF text extraction uses PdfPig:
+
+- Package: `UglyToad.PdfPig`
+- Version: `1.7.0-custom-5`
+- Package accepted following local restore and build verification.
+- Supports text-based PDFs only.
+- Scanned or image-only PDFs are not supported.
+- OCR is not included.
+
+## 4. Backend Document Endpoints
+
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/api/documents/upload` | Upload a document |
+| GET | `/api/documents` | List uploaded documents |
+| GET | `/api/documents/{id}` | Get document metadata |
+| GET | `/api/documents/{id}/content` | Retrieve extracted text |
+| DELETE | `/api/documents/{id}` | Delete a document |
+
+## 5. Frontend Document Ingestion UI
+
 The frontend dashboard supports:
 
-Showing backend health status and database status
+- Displaying backend health status.
+- Displaying database connectivity status.
+- Showing a note about future RAG capabilities.
+- Selecting and uploading supported documents.
+- Listing uploaded documents and their processing status.
+- Viewing extracted text in a scrollable preview.
+- Deleting uploaded documents.
+- Displaying upload success and error messages.
 
-Showing a note about future RAG features
+**Not included:** Chat functionality, authentication, and AI features.
 
-Selecting and uploading supported files
+## 6. Run Locally
 
-Listing uploaded documents with their status
+### 6.1 Start PostgreSQL
 
-Viewing extracted text in a scrollable preview
+From the repository root:
 
-Deleting uploaded documents
-
-Displaying upload and error messages
-
-Chat, authentication, and AI features are not included.
-
-Run Locally
-Start PostgreSQL:
-
-PowerShell
+```powershell
 docker compose up -d
-Build, run, and test the backend:
+```
 
-PowerShell
+### 6.2 Build the Backend
+
+```powershell
 dotnet build backend/PrivateRag.slnx
-dotnet run --project backend/src/PrivateRag.Api/PrivateRag.Api.csproj
-dotnet test backend/PrivateRag.slnx
-Configure and run the frontend (uses NEXT_PUBLIC_API_BASE_URL=http://localhost:5000, falling back to http://localhost:5000 if unset):
+```
 
-PowerShell
+### 6.3 Run the Backend
+
+```powershell
+dotnet run --project backend/src/PrivateRag.Api/PrivateRag.Api.csproj
+```
+
+### 6.4 Run Backend Tests
+
+```powershell
+dotnet test backend/PrivateRag.slnx
+```
+
+### 6.5 Configure and Run the Frontend
+
+The frontend uses the following environment variable:
+
+```text
+NEXT_PUBLIC_API_BASE_URL=http://localhost:5000
+```
+
+If the variable is not configured, the frontend falls back to `http://localhost:5000`.
+
+Run:
+
+```powershell
 cd frontend
 npm install
 npm run dev
-Open http://localhost:3000.
+```
 
-Build, Lint, and Test
-From the repository root:
+Open the frontend:
 
-PowerShell
+http://localhost:3000
+
+## 7. Build, Lint & Test
+
+### Backend
+
+Run from the repository root:
+
+```powershell
 dotnet build backend/PrivateRag.slnx
 dotnet test backend/PrivateRag.slnx
-From the frontend folder:
+```
 
-PowerShell
+### Frontend
+
+Run from the `frontend` directory:
+
+```powershell
 npm run build
 npm run lint
-Manual Verification Checklist
-[ ] Backend health and database status endpoints respond as expected
+```
 
-[ ] Dashboard shows project name, backend health, database status, and future RAG note
+## 8. Manual Verification Checklist
 
-[ ] Upload .txt, .md, and real text-based .pdf files
+- [ ] Backend health endpoint responds successfully.
+- [ ] Database status endpoint reports the expected connectivity status.
+- [ ] Dashboard displays project name, backend health, database status, and future RAG note.
+- [ ] Upload `.txt`, `.md`, and valid text-based `.pdf` files.
+- [ ] View extracted document text.
+- [ ] Delete documents and verify they disappear from the document list.
+- [ ] Verify deleted files are also removed from `storage/documents`.
+- [ ] Verify clear error messages for unsupported extensions.
+- [ ] Verify clear error messages for empty files.
 
-[ ] View extracted text
+## 9. Explicitly Excluded Features
 
-[ ] Delete documents and confirm they disappear from the list and storage/documents
+The current implementation focuses exclusively on document ingestion and management.
 
-[ ] Verify clear error messages for unsupported extensions and empty files
+The following capabilities are intentionally excluded from the current phases.
 
-Explicitly Excluded
-The current phases do not include:
+### 9.1 AI & RAG
 
-AI & RAG: AI chat, LLM calls, prompt orchestration, RAG answer generation, embeddings, vector search, semantic search, pgvector, chunking, citations, retrieval pipelines, OCR, MCP, OpenAI, Ollama, Anthropic, LangChain, Semantic Kernel
+- AI chat and LLM integration.
+- Prompt orchestration.
+- RAG answer generation.
+- Embeddings and vector search.
+- Semantic search.
+- pgvector.
+- Document chunking.
+- Citation generation.
+- Retrieval pipelines.
+- OCR.
+- MCP.
+- OpenAI.
+- Ollama.
+- Anthropic.
+- LangChain.
+- Semantic Kernel.
 
-Auth & Ops: Authentication, authorization, audit logging, Redis, Kubernetes, deployment pipelines, complex microservices
+### 9.2 Authentication & Operations
 
-Cloud & Patterns: Cloud storage (Azure, AWS, or GCP), MediatR, CQRS
+- Authentication and authorization.
+- Audit logging.
+- Redis.
+- Kubernetes.
+- Deployment pipelines.
+- Complex microservices.
 
-Documentation
-docs/phase-0.md
+### 9.3 Cloud & Architecture Patterns
 
-docs/phase-1.md
+- Cloud storage (Azure, AWS, or GCP).
+- MediatR.
+- CQRS.
 
-docs/architecture.md
+## 10. Documentation
 
-docs/setup.md
+Additional project documentation:
 
-
-### Key Fixes
-- **Closed code blocks & fixed structure:** Properly closed the repository tree and HTTP endpoint blocks, and gave `Local URLs & PostgreSQL Configuration` a clear heading.
-- **Split merged commands:** Separated `cd frontend`, `npm install`, and `npm run dev` (and `npm run build` / `npm run lint`) into distinct lines inside PowerShell blocks.
-- **Consolidated duplicate lists:** Grouped the 27 exclusion items into scannable categories and streamlined the manual verification checklist.
+- `docs/phase-0.md`
+- `docs/phase-1.md`
+- `docs/architecture.md`
+- `docs/setup.md`

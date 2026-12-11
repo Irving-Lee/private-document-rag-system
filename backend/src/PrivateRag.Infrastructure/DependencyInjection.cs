@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using PrivateRag.Application.Abstractions;
 using PrivateRag.Application.SystemStatus;
+using PrivateRag.Infrastructure.Chunking;
 using PrivateRag.Infrastructure.Documents;
 using PrivateRag.Infrastructure.Persistence;
 using PrivateRag.Infrastructure.Storage;
@@ -32,6 +33,7 @@ public static class DependencyInjection
         services.AddSingleton<IFileStorage, LocalFileStorage>();
         services.AddSingleton<ITextExtractor, DocumentTextExtractor>();
         services.AddScoped<IDocumentService, DocumentService>();
+        services.AddScoped<IDocumentChunkingService, DocumentChunkingService>();
 
         return services;
     }

@@ -1,193 +1,143 @@
 # Private Document RAG System
 
-A local-first portfolio project for building private document ingestion and future Retrieval-Augmented Generation (RAG).
+A local-first portfolio project for building private document ingestion and future retrieval-augmented generation (RAG). The current implementation focuses on the foundation and document ingestion UI. It does not yet include AI chat, embeddings, vector search, or RAG answer generation.
 
-The current implementation focuses on the foundational architecture and document ingestion UI. It does not yet include AI chat, embeddings, vector search, or RAG answer generation.
+## Current Phase
 
-## 1. Current Phase
+**Completed scope:**
 
-The following phases have been completed:
+- Phase 0: Foundation
+- Phase 1: Backend document ingestion
+- Phase 2: Frontend document ingestion UI and Phase 1 completion
 
-- Phase 0: Project foundation and infrastructure.
-- Phase 1: Backend document ingestion.
-- Phase 2: Frontend document ingestion UI and Phase 1 completion.
+## Technology Stack
 
-## 2. Technology Stack
+- **Frontend:** Next.js, TypeScript (no complex UI library or global state management library)
+- **Backend:** ASP.NET Core Web API, .NET 11, controller-based API, Swagger in `Development`
+- **Database:** PostgreSQL 16 (via Docker Compose), EF Core 11, Npgsql EF Core provider
+- **Storage:** Local filesystem under `storage/documents`
 
-| Component | Technology |
-|---|---|
-| Frontend | Next.js, TypeScript |
-| Backend | ASP.NET Core Web API, .NET 11 |
-| API Architecture | Controller-based API |
-| API Documentation | Swagger (Development environment) |
-| Database | PostgreSQL 16 |
-| ORM | Entity Framework Core 11 |
-| Database Provider | Npgsql EF Core Provider |
-| Database Hosting | Docker Compose |
-| File Storage | Local filesystem (`storage/documents`) |
-
-**Frontend design considerations:**
-- No complex UI component library.
-- No global state management library.
-
-## 3. Repository Structure
+## Repository Structure
 
 ```text
 private-document-rag-system/
-├── frontend/
-│   └── src/
-│       ├── app/
-│       ├── components/
-│       └── lib/
-├── backend/
-│   ├── PrivateRag.slnx
-│   ├── src/
-│   │   ├── PrivateRag.Api/
-│   │   ├── PrivateRag.Application/
-│   │   ├── PrivateRag.Domain/
-│   │   └── PrivateRag.Infrastructure/
-│   └── tests/
-│       └── PrivateRag.Api.Tests/
-├── docs/
-├── scripts/
-├── docker-compose.yml
-└── README.md
+  frontend/
+    src/
+      app/
+      components/
+      lib/
+  backend/
+    PrivateRag.slnx
+    src/
+      PrivateRag.Api/
+      PrivateRag.Application/
+      PrivateRag.Domain/
+      PrivateRag.Infrastructure/
+    tests/
+      PrivateRag.Api.Tests/
+  docs/
+  scripts/
+  docker-compose.yml
+  README.md
 ```
 
-## 4. Local URLs & PostgreSQL Configuration
+## Local URLs and PostgreSQL Configuration
 
-### Local Service URLs
-
-| Service | URL |
+| Component | URL / Configuration |
 |---|---|
 | Frontend | http://localhost:3000 |
 | Backend | http://localhost:5000 |
-| Swagger | Available in Development |
-| Backend Health | http://localhost:5000/health |
-| Database Status | http://localhost:5000/api/system/database-status |
+| Swagger | http://localhost:5000/swagger (Development only) |
+| Backend health | http://localhost:5000/health |
+| Database status | http://localhost:5000/api/system/database-status |
+| PostgreSQL container port | 5432 |
+| PostgreSQL host port | 5433 |
 
-### PostgreSQL Configuration
+**Important:** Keep the Docker Compose port mapping as `5433:5432`. Do not revert the host port to `5432`.
 
-| Setting | Value |
-|---|---|
-| PostgreSQL Version | 16 |
-| Container Internal Port | 5432 |
-| Host Port | 5433 |
-| Docker Compose Mapping | `5433:5432` |
-
-**Important:** Keep the PostgreSQL Docker Compose port mapping as `5433:5432`. Do not revert the host port to 5432.
-
-### Connection String
+**Connection string:**
 
 ```text
 Host=localhost;Port=5433;Database=private_rag;Username=appuser;Password=apppassword
 ```
 
-## 5. Document Ingestion
+## Document Ingestion
 
-### Supported File Types
+- **Supported file types:** `.txt`, `.md`, `.pdf`
+- **Maximum upload size:** 10 MB
+- **Local storage:** `storage/documents` (ignored by Git)
+- **Filenames:** Original filenames are stored as metadata only. Stored files use generated safe filenames.
+- **PostgreSQL storage:** Document metadata and extracted text.
+- **PDF extraction:** Uses PdfPig (`UglyToad.PdfPig 1.7.0-custom-5`, accepted after local restore/build verification).
 
-- `.txt`
-- `.md`
-- `.pdf`
+**PDF limitations:**
 
-### Upload Configuration
-
-| Setting | Configuration |
-|---|---|
-| Maximum Upload Size | 10 MB |
-| Local Storage | `storage/documents` |
-| Git Tracking | Storage directory is ignored by Git |
-| Original Filename | Stored as metadata only |
-| Physical Filename | Generated safe filename |
-| Database Storage | Document metadata and extracted text |
-
-### PDF Text Extraction
-
-PDF extraction uses PdfPig.
-
-| Setting | Value |
-|---|---|
-| Library | UglyToad.PdfPig |
-| Version | 1.7.0-custom-5 |
-| Verification | Accepted after local restore and build verification |
-
-**Limitations:**
-- Supports text-based PDFs only.
+- Only text-based PDFs are supported.
 - Scanned or image-only PDFs are not supported.
 - OCR is not included.
 
-## 6. Backend Document Endpoints
+## Backend Document Endpoints
 
-| HTTP Method | Endpoint | Description |
+| Method | Endpoint | Description |
 |---|---|---|
 | POST | `/api/documents/upload` | Upload a document |
-| GET | `/api/documents` | Retrieve uploaded documents |
+| GET | `/api/documents` | List uploaded documents |
 | GET | `/api/documents/{id}` | Retrieve document metadata |
-| GET | `/api/documents/{id}/content` | Retrieve extracted text |
+| GET | `/api/documents/{id}/content` | Retrieve extracted document text |
 | DELETE | `/api/documents/{id}` | Delete a document |
 
-## 7. Frontend Document Ingestion UI
+## Frontend Document Ingestion UI
 
 The frontend dashboard supports:
 
-- Displaying backend health status.
-- Displaying database connectivity status.
+- Displaying backend health status and database status.
 - Showing a note about future RAG features.
-- Selecting and uploading supported documents.
-- Listing uploaded documents and their processing status.
+- Selecting and uploading supported files.
+- Listing uploaded documents with their status.
 - Viewing extracted text in a scrollable preview.
 - Deleting uploaded documents.
-- Displaying upload success and error messages.
+- Displaying upload and error messages.
 
 **Not included:**
 - Chat functionality.
 - Authentication and authorization.
-- AI and RAG functionality.
+- Embeddings, vector search, and RAG answer generation.
 
-## 8. Run Locally
+## Run Locally
 
-All commands below assume you are working from the repository root unless otherwise specified.
+### 1. Start PostgreSQL
 
-### 8.1 Start PostgreSQL
+From the repository root:
 
 ```powershell
 docker compose up -d
 ```
 
-### 8.2 Build the Backend
+### 2. Build, Run, and Test the Backend
+
+Build the solution:
 
 ```powershell
 dotnet build backend/PrivateRag.slnx
 ```
 
-### 8.3 Run the Backend
+Run the backend:
 
 ```powershell
 dotnet run --project backend/src/PrivateRag.Api/PrivateRag.Api.csproj
 ```
 
-### 8.4 Run Backend Tests
+Run backend tests:
 
 ```powershell
 dotnet test backend/PrivateRag.slnx
 ```
 
-### 8.5 Configure and Run the Frontend
+### 3. Configure and Run the Frontend
 
-The frontend uses the following environment variable:
+The frontend uses `NEXT_PUBLIC_API_BASE_URL=http://localhost:5000`, falling back to `http://localhost:5000` if the environment variable is unset.
 
-```text
-NEXT_PUBLIC_API_BASE_URL=http://localhost:5000
-```
-
-If the variable is not configured, the frontend falls back to:
-
-```text
-http://localhost:5000
-```
-
-Run the following commands:
+From the repository root:
 
 ```powershell
 cd frontend
@@ -199,7 +149,7 @@ Open the frontend:
 
 http://localhost:3000
 
-## 9. Build, Lint & Test
+## Build, Lint, and Test
 
 ### Backend
 
@@ -219,59 +169,64 @@ npm run build
 npm run lint
 ```
 
-## 10. Manual Verification Checklist
+## 11. Manual Verification Checklist
 
 - [ ] Backend health endpoint responds as expected.
 - [ ] Database status endpoint reports the expected connectivity status.
 - [ ] Dashboard displays the project name, backend health, database status, and future RAG note.
 - [ ] Upload `.txt`, `.md`, and valid text-based `.pdf` files.
 - [ ] View extracted document text.
+- [ ] Verify chunks are automatically generated after successful text extraction.
+- [ ] Retrieve chunks using `GET /api/documents/{id}/chunks`.
+- [ ] Rebuild chunks using `POST /api/documents/{id}/chunks/rebuild`.
+- [ ] Verify chunk inspection works in the frontend.
 - [ ] Delete documents and confirm they disappear from the document list.
 - [ ] Confirm deleted files are also removed from `storage/documents`.
 - [ ] Verify clear error messages for unsupported file extensions.
 - [ ] Verify clear error messages for empty files.
 
-## 11. Explicitly Excluded Features
+## Explicitly Excluded
 
-The current implementation focuses on document ingestion and storage. The following capabilities are intentionally excluded from the completed phases.
+The following capabilities are outside the scope of the current implementation phases.
 
-### 11.1 AI & RAG
+### AI and RAG
 
-- AI chat and LLM integration.
-- Prompt orchestration.
-- RAG answer generation.
-- Embeddings and vector search.
-- Semantic search.
-- pgvector.
-- Document chunking.
-- Citation generation.
-- Retrieval pipelines.
-- OCR.
-- MCP.
-- OpenAI.
-- Ollama.
-- Anthropic.
-- LangChain.
-- Semantic Kernel.
+- AI chat
+- LLM calls
+- Prompt orchestration
+- RAG answer generation
+- Embeddings
+- Vector search
+- Semantic search
+- pgvector
+- Chunking
+- Citations
+- Retrieval pipelines
+- OCR
+- MCP
+- OpenAI
+- Ollama
+- Anthropic
+- LangChain
+- Semantic Kernel
 
-### 11.2 Authentication & Operations
+### Authentication and Operations
 
-- Authentication and authorization.
-- Audit logging.
-- Redis.
-- Kubernetes.
-- Deployment pipelines.
-- Complex microservices.
+- Authentication
+- Authorization
+- Audit logging
+- Redis
+- Kubernetes
+- Deployment pipelines
+- Complex microservices
 
-### 11.3 Cloud & Architecture Patterns
+### Cloud and Architecture Patterns
 
-- Cloud storage (Azure, AWS, or GCP).
-- MediatR.
-- CQRS.
+- Cloud storage (Azure, AWS, or GCP)
+- MediatR
+- CQRS
 
-## 12. Documentation
-
-Additional project documentation:
+## Documentation
 
 - `docs/phase-0.md`
 - `docs/phase-1.md`

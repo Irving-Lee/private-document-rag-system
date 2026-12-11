@@ -21,4 +21,6 @@ public class Document
     public DateTimeOffset? ProcessedAtUtc { get; set; }
 
     public DocumentContent? Content { get; set; }
+
+    public ICollection<DocumentChunk> Chunks { get; set; } = new List<DocumentChunk>();
 }

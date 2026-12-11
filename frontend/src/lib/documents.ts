@@ -31,6 +31,24 @@ export type DocumentContent = {
   extractedText: string | null;
 };
 
+export type DocumentChunk = {
+  id: string;
+  documentId: string;
+  chunkIndex: number;
+  textContent: string;
+  characterCount: number;
+  startCharacterIndex: number;
+  endCharacterIndex: number;
+  createdAt: string;
+};
+
+export type RebuildDocumentChunksResult = {
+  documentId: string;
+  chunkCount: number;
+  chunkSize: number;
+  chunkOverlap: number;
+};
+
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") ||
   "http://localhost:5000";
@@ -134,4 +152,40 @@ export async function deleteDocument(documentId: string): Promise<void> {
   if (!response.ok) {
     throw new Error(await readErrorMessage(response));
   }
+}
+
+
+export async function getDocumentChunks(
+  documentId: string
+): Promise<DocumentChunk[]> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/documents/${encodeURIComponent(documentId)}/chunks`,
+    {
+      method: "GET",
+      cache: "no-store",
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response));
+  }
+
+  return response.json();
+}
+
+export async function rebuildDocumentChunks(
+  documentId: string
+): Promise<RebuildDocumentChunksResult> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/documents/${encodeURIComponent(documentId)}/chunks/rebuild`,
+    {
+      method: "POST",
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response));
+  }
+
+  return response.json();
 }

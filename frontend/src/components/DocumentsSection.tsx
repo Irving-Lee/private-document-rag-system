@@ -3,10 +3,13 @@
 import { ChangeEvent, useEffect, useMemo, useState } from "react";
 import {
   deleteDocument,
+  DocumentChunk,
   DocumentContent,
   DocumentSummary,
+  getDocumentChunks,
   getDocumentContent,
   getDocuments,
+  rebuildDocumentChunks,
   uploadDocument,
 } from "@/lib/documents";
 
@@ -18,19 +21,29 @@ export default function DocumentsSection() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [selectedContent, setSelectedContent] =
     useState<DocumentContent | null>(null);
+
   const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(
     null,
   );
 
+  const [selectedChunkDocumentId, setSelectedChunkDocumentId] = useState<
+    string | null
+  >(null);
+  const [chunks, setChunks] = useState<DocumentChunk[]>([]);
+
   const [isLoadingDocuments, setIsLoadingDocuments] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [isLoadingContent, setIsLoadingContent] = useState(false);
+  const [isLoadingChunks, setIsLoadingChunks] = useState(false);
+  const [isRebuildingChunks, setIsRebuildingChunks] = useState(false);
+
   const [deletingDocumentId, setDeletingDocumentId] = useState<string | null>(
     null,
   );
 
   const [uploadMessage, setUploadMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [chunkMessage, setChunkMessage] = useState<string | null>(null);
 
   const selectedFileExtension = useMemo(() => {
     if (!selectedFile) {
@@ -170,6 +183,52 @@ export default function DocumentsSection() {
     }
   }
 
+  async function handleViewChunks(document: DocumentSummary) {
+    setSelectedChunkDocumentId(document.id);
+    setChunks([]);
+    setChunkMessage(null);
+    setErrorMessage(null);
+    setIsLoadingChunks(true);
+
+    try {
+      const result = await getDocumentChunks(document.id);
+      setChunks(result);
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : "Failed to load document chunks.",
+      );
+    } finally {
+      setIsLoadingChunks(false);
+    }
+  }
+
+  async function handleRebuildChunks(document: DocumentSummary) {
+  setSelectedChunkDocumentId(document.id);
+  setChunks([]);
+  setChunkMessage(null);
+  setErrorMessage(null);
+  setIsRebuildingChunks(true);
+
+  try {
+    const rebuildResult = await rebuildDocumentChunks(document.id);
+
+    setChunkMessage(
+      `Rebuilt ${rebuildResult.chunkCount} chunks using size ${rebuildResult.chunkSize} and overlap ${rebuildResult.chunkOverlap}.`,
+    );
+
+    const updatedChunks = await getDocumentChunks(document.id);
+    setChunks(updatedChunks);
+  } catch (error) {
+    setErrorMessage(
+      error instanceof Error
+        ? error.message
+        : "Failed to rebuild document chunks.",
+    );
+  } finally {
+    setIsRebuildingChunks(false);
+  }
+}
+
   async function handleDelete(document: DocumentSummary) {
     const confirmed = window.confirm(
       `Delete "${document.originalFileName}"? This removes the database rows and stored file.`,
@@ -186,9 +245,10 @@ export default function DocumentsSection() {
     try {
       await deleteDocument(document.id);
 
-      if (selectedDocumentId === document.id) {
-        setSelectedDocumentId(null);
-        setSelectedContent(null);
+      if (selectedChunkDocumentId === document.id) {
+        setSelectedChunkDocumentId(null);
+        setChunks([]);
+        setChunkMessage(null);
       }
 
       await refreshDocuments();
@@ -341,6 +401,28 @@ export default function DocumentsSection() {
 
                         <button
                           type="button"
+                          className="refresh"
+                          onClick={() => void handleViewChunks(document)}
+                          disabled={isLoadingChunks}
+                        >
+                          {isLoadingChunks && selectedChunkDocumentId === document.id
+                            ? "Loading chunks..."
+                            : "View chunks"}
+                        </button>
+
+                        <button
+                          type="button"
+                          className="refresh"
+                          onClick={() => void handleRebuildChunks(document)}
+                          disabled={isRebuildingChunks || document.status !== "Processed"}
+                        >
+                          {isRebuildingChunks && selectedChunkDocumentId === document.id
+                            ? "Rebuilding..."
+                            : "Rebuild chunks"}
+                        </button>
+
+                        <button
+                          type="button"
                           className="danger"
                           onClick={() => void handleDelete(document)}
                           disabled={deletingDocumentId === document.id}
@@ -385,6 +467,46 @@ export default function DocumentsSection() {
               <p className="muted">No extracted text is available.</p>
             )}
           </>
+        )}
+      </article>
+      <article className="card">
+        <h3>Document chunks</h3>
+
+        {!selectedChunkDocumentId && (
+          <p className="muted">Select “View chunks” for a processed document.</p>
+        )}
+
+        {isLoadingChunks && <p className="muted">Loading document chunks...</p>}
+
+        {chunkMessage && (
+          <p className="good document-message" role="status">
+            {chunkMessage}
+          </p>
+        )}
+
+        {selectedChunkDocumentId &&
+          !isLoadingChunks &&
+          chunks.length === 0 && (
+            <p className="muted">No chunks found for this document.</p>
+          )}
+
+        {chunks.length > 0 && (
+          <div className="chunks-list">
+            {chunks.map((chunk) => (
+              <article key={chunk.id} className="chunk-card">
+                <div className="chunk-meta">
+                  <strong>Chunk {chunk.chunkIndex}</strong>
+                  <span>
+                    Characters {chunk.startCharacterIndex}-
+                    {chunk.endCharacterIndex}
+                  </span>
+                  <span>{chunk.characterCount} characters</span>
+                </div>
+
+                <pre className="chunk-preview">{chunk.textContent}</pre>
+              </article>
+            ))}
+          </div>
         )}
       </article>
     </section>

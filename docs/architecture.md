@@ -2,9 +2,9 @@
 
 ## 1. Current Architecture
 
-The project currently uses a local development architecture for private document ingestion.
+The project currently uses a local development architecture for private document ingestion and retrieval preparation.
 
-The architecture consists of three main components:
+The architecture consists of four main components:
 
 1. **Frontend:** Next.js TypeScript application.
 2. **Backend:** ASP.NET Core Web API.
@@ -30,9 +30,9 @@ flowchart LR
 
 | Component | Technology | Responsibility |
 |---|---|---|
-| Frontend | Next.js, TypeScript | User interface and document management |
-| Backend | ASP.NET Core Web API | API endpoints, validation, and document processing |
-| Database | PostgreSQL 16 | Document metadata and extracted text |
+| Frontend | Next.js, TypeScript | User interface, document management, extracted text preview, and chunk inspection |
+| Backend | ASP.NET Core Web API | API endpoints, validation, document processing, text extraction, and chunk generation |
+| Database | PostgreSQL 16 | Document metadata, extracted text, and document chunks |
 | File Storage | Local filesystem | Physical document storage |
 | Containerization | Docker Compose | Local PostgreSQL environment |
 
@@ -53,7 +53,10 @@ The frontend is a Next.js application developed using TypeScript.
 - Display document ingestion status.
 - Fetch extracted text on demand.
 - Display extracted text in a scrollable preview area.
-- Display upload, extraction, and API error messages.
+- Fetch document chunks on demand.
+- Display document chunk metadata and text previews.
+- Trigger chunk rebuilds for processed documents.
+- Display upload, extraction, chunking, and API error messages.
 - Delete uploaded documents.
 
 ### 2.2 API Configuration
@@ -91,6 +94,9 @@ The backend is an ASP.NET Core Web API using controller-based endpoints.
 - Document metadata persistence.
 - Document text extraction.
 - Document content retrieval.
+- Document chunk generation.
+- Document chunk inspection.
+- Document chunk rebuild.
 - Document deletion.
 
 Swagger is available in the Development environment.
@@ -117,6 +123,13 @@ http://localhost:5000
 | GET | `/api/documents/{id}` | Retrieve document metadata |
 | GET | `/api/documents/{id}/content` | Retrieve extracted text |
 | DELETE | `/api/documents/{id}` | Delete a document |
+
+### 3.4 Document Chunk Endpoints
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/api/documents/{id}/chunks` | Retrieve ordered chunks for a document |
+| POST | `/api/documents/{id}/chunks/rebuild` | Rebuild chunks for a processed document |
 
 ---
 
@@ -161,6 +174,32 @@ PostgreSQL stores:
 - Document processing status.
 - Extraction error messages, when applicable.
 - Extracted document text.
+- Document chunk text.
+- Document chunk metadata.
+
+### 4.3 Document Chunk Storage
+
+Phase 3 adds document chunk storage.
+
+Document chunks are stored in PostgreSQL and associated with their source document.
+
+Each chunk stores:
+
+- Chunk ID.
+- Document ID.
+- Chunk index.
+- Chunk text content.
+- Character count.
+- Start character index.
+- End character index.
+- Creation timestamp.
+
+Recommended database constraints:
+
+- Index on `DocumentId`.
+- Unique index on `(DocumentId, ChunkIndex)`.
+
+This allows chunks to be retrieved in source-document order and prepares the system for future embedding and retrieval phases.
 
 ---
 
@@ -188,7 +227,7 @@ backend/src/PrivateRag.Api/storage/
 
 ---
 
-## 6. Document Ingestion Flow
+## 6. Document Ingestion and Chunking Flow
 
 The current document ingestion flow is intentionally simple and synchronous.
 
@@ -204,8 +243,10 @@ flowchart TD
     F["Persist metadata in PostgreSQL"]
     G["Extract document text"]
     H["Persist extracted text"]
-    I["Return upload result"]
-    J["Refresh document list"]
+    I["Generate document chunks"]
+    J["Persist chunks in PostgreSQL"]
+    K["Return upload result"]
+    L["Refresh document list"]
 
     A --> B
     B --> C
@@ -216,6 +257,8 @@ flowchart TD
     G --> H
     H --> I
     I --> J
+    J --> K
+    K --> L
 ```
 
 ### 6.2 Processing Steps
@@ -231,8 +274,10 @@ flowchart TD
 6. The backend stores document metadata in PostgreSQL.
 7. The backend extracts text for supported document types.
 8. The backend stores extracted text in PostgreSQL.
-9. The backend returns the upload result.
-10. The frontend refreshes the uploaded document list.
+9. The backend generates chunks from the extracted text.
+10. The backend stores document chunks in PostgreSQL.
+11. The backend returns the upload result.
+12. The frontend refreshes the uploaded document list.
 
 ### 6.3 Extracted Text Retrieval
 
@@ -248,9 +293,97 @@ When the user selects **View Text**, the frontend requests the content endpoint 
 
 This avoids transferring the full extracted document content when retrieving the document list.
 
+### 6.4 Chunk Retrieval
+
+Document chunks are retrieved on demand through:
+
+```http
+GET /api/documents/{id}/chunks
+```
+
+When the user selects **View Chunks**, the frontend requests the chunk endpoint and displays:
+
+- Chunk index.
+- Character range.
+- Character count.
+- Chunk text preview.
+
+This keeps the document list lightweight while still allowing chunk inspection.
+
+### 6.5 Chunk Rebuild
+
+Chunks can be rebuilt for a processed document through:
+
+```http
+POST /api/documents/{id}/chunks/rebuild
+```
+
+The rebuild flow:
+
+1. Validates that the document exists.
+2. Validates that the document has `Processed` status.
+3. Validates that extracted text exists.
+4. Deletes existing chunks for the document.
+5. Generates replacement chunks.
+6. Saves the new chunks in PostgreSQL.
+7. Returns a rebuild summary.
+
+The rebuild response includes:
+
+- Document ID.
+- Chunk count.
+- Chunk size.
+- Chunk overlap.
+
 ---
 
-## 7. Supported Document Types
+## 7. Document Chunking Strategy
+
+Phase 3 uses a fixed-size character-based chunking strategy with overlap.
+
+### 7.1 Default Chunking Settings
+
+```text
+Chunk size: 1000 characters
+Chunk overlap: 200 characters
+```
+
+### 7.2 Chunking Rules
+
+- Only documents with `Processed` status are chunked.
+- Only documents with extracted text are chunked.
+- Existing chunks are deleted before rebuilding.
+- Chunks are stored in source order using `ChunkIndex`.
+- Character offsets are stored for each chunk.
+- Empty or whitespace-only chunks are ignored.
+
+### 7.3 Example
+
+For a document with extracted text longer than 2000 characters:
+
+```text
+Chunk 0: characters 0-999
+Chunk 1: characters 800-1799
+Chunk 2: characters 1600-2599
+```
+
+The overlap preserves some surrounding context between adjacent chunks and prepares the project for later semantic retrieval.
+
+### 7.4 Why Character-Based Chunking
+
+Character-based chunking is used in Phase 3 because it is:
+
+- Simple.
+- Deterministic.
+- Easy to test.
+- Independent of any AI or tokenization provider.
+- Suitable as a first retrieval-preparation step.
+
+Token-aware, heading-aware, semantic, or recursive chunking strategies are intentionally deferred to later phases.
+
+---
+
+## 8. Supported Document Types
 
 The current ingestion flow supports:
 
@@ -266,7 +399,7 @@ Maximum upload size:
 10 MB
 ```
 
-### 7.1 PDF Support
+### 8.1 PDF Support
 
 Text-based PDFs are supported through PdfPig.
 
@@ -278,7 +411,7 @@ UglyToad.PdfPig 1.7.0-custom-5
 
 This package was accepted following local restore and build verification.
 
-### 7.2 PDF Limitations
+### 8.2 PDF Limitations
 
 - Scanned or image-only PDFs are not supported in the current implementation.
 - OCR is not included.
@@ -286,9 +419,9 @@ This package was accepted following local restore and build verification.
 
 ---
 
-## 8. Current Phase Boundaries
+## 9. Current Phase Boundaries
 
-### 8.1 Phase 0 – Project Foundation
+### 9.1 Phase 0 – Project Foundation
 
 Phase 0 provided:
 
@@ -301,7 +434,7 @@ Phase 0 provided:
 - Initial dashboard.
 - Initial documentation.
 
-### 8.2 Phase 1 – Backend Document Ingestion
+### 9.2 Phase 1 – Backend Document Ingestion
 
 Phase 1 added:
 
@@ -315,7 +448,7 @@ Phase 1 added:
 - Document content endpoint.
 - Document deletion endpoint.
 
-### 8.3 Phase 2 – Frontend Document Ingestion UI
+### 9.3 Phase 2 – Frontend Document Ingestion UI
 
 Phase 2 completed:
 
@@ -328,13 +461,29 @@ Phase 2 completed:
 - Frontend error messages.
 - Phase 1 documentation completion.
 
+### 9.4 Phase 3 – Document Chunking and Retrieval Preparation
+
+Phase 3 adds:
+
+- `DocumentChunk` domain entity.
+- PostgreSQL chunk storage.
+- Fixed-size character chunking with overlap.
+- Automatic chunk generation after successful text extraction.
+- Chunk inspection API endpoint.
+- Chunk rebuild API endpoint.
+- Frontend chunk viewing.
+- Frontend chunk rebuild action.
+- Documentation for chunking and retrieval preparation.
+
+Phase 3 prepares the system for future embedding and retrieval work but does not add embeddings, vector search, or chat.
+
 ---
 
-## 9. Current Architecture Exclusions
+## 10. Current Architecture Exclusions
 
 The current architecture intentionally excludes the following capabilities.
 
-### 9.1 AI & RAG
+### 10.1 AI & RAG
 
 - AI chat.
 - LLM calls.
@@ -344,9 +493,8 @@ The current architecture intentionally excludes the following capabilities.
 - Vector search.
 - Semantic search.
 - pgvector.
-- Document chunking.
 - Citations.
-- Retrieval pipelines.
+- Retrieval pipelines beyond chunk inspection and rebuild.
 - OCR.
 - OpenAI.
 - Ollama.
@@ -355,13 +503,13 @@ The current architecture intentionally excludes the following capabilities.
 - Semantic Kernel.
 - MCP.
 
-### 9.2 Authentication & Security Operations
+### 10.2 Authentication & Security Operations
 
 - Authentication.
 - Authorization.
 - Audit logging.
 
-### 9.3 Infrastructure & Deployment
+### 10.3 Infrastructure & Deployment
 
 - Cloud storage.
 - Azure, AWS, or GCP.
@@ -372,16 +520,16 @@ The current architecture intentionally excludes the following capabilities.
 - Deployment pipelines.
 - Complex microservices.
 
-### 9.4 Architecture Patterns
+### 10.4 Architecture Patterns
 
 - MediatR.
 - CQRS.
 
 ---
 
-## 10. Local Development Notes
+## 11. Local Development Notes
 
-### 10.1 Solution File
+### 11.1 Solution File
 
 Always use the following solution file:
 
@@ -396,7 +544,7 @@ dotnet test backend/PrivateRag.slnx
 backend/PrivateRag.sln
 ```
 
-### 10.2 PostgreSQL Port Configuration
+### 11.2 PostgreSQL Port Configuration
 
 Do not change the PostgreSQL host port back to `5432`.
 
@@ -406,7 +554,9 @@ Docker Compose must continue using:
 5433:5432
 ```
 
-### 10.3 Document Storage
+The backend connection string must continue using host port `5433`.
+
+### 11.3 Document Storage
 
 Uploaded documents must not be committed to Git.
 
@@ -419,14 +569,22 @@ backend/src/PrivateRag.Api/storage/
 
 ---
 
-## 11. Architecture Evolution
+## 12. Architecture Evolution
 
 The current architecture provides the foundation for future RAG capabilities.
 
+Completed or current capabilities include:
+
+- Document ingestion.
+- Text extraction.
+- Extracted text storage.
+- Document chunking.
+- Chunk inspection.
+- Chunk rebuild.
+
 Future architectural enhancements may include:
 
-- Document chunking and preprocessing.
-- Embedding generation.
+- Embedding generation for chunks.
 - PostgreSQL pgvector integration.
 - Semantic similarity search.
 - Retrieval pipelines.
@@ -434,4 +592,4 @@ Future architectural enhancements may include:
 - Source citations.
 - AI chat interface.
 
-These capabilities are not part of the current implementation and should be introduced in subsequent development phases.
+These future capabilities are not part of Phase 3 and should be introduced in subsequent development phases.

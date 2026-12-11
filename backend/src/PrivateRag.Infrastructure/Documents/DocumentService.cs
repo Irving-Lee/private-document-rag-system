@@ -21,6 +21,7 @@ public sealed class DocumentService : IDocumentService
     private readonly AppDbContext _db;
     private readonly IFileStorage _fileStorage;
     private readonly ITextExtractor _textExtractor;
+    private readonly IDocumentChunkingService _documentChunkingService;
     private readonly DocumentStorageOptions _options;
     private readonly ILogger<DocumentService> _logger;
 
@@ -28,12 +29,14 @@ public sealed class DocumentService : IDocumentService
         AppDbContext db,
         IFileStorage fileStorage,
         ITextExtractor textExtractor,
+        IDocumentChunkingService documentChunkingService,
         IOptions<DocumentStorageOptions> options,
         ILogger<DocumentService> logger)
     {
         _db = db;
         _fileStorage = fileStorage;
         _textExtractor = textExtractor;
+        _documentChunkingService = documentChunkingService;
         _options = options.Value;
         _logger = logger;
     }
@@ -118,6 +121,11 @@ public sealed class DocumentService : IDocumentService
 
         document.UpdatedAtUtc = DateTimeOffset.UtcNow;
         await _db.SaveChangesAsync(cancellationToken);
+
+        if (document.Status == DocumentStatus.Processed)
+        {
+            await _documentChunkingService.RebuildChunksAsync(document.Id, cancellationToken);
+        }
 
         return new UploadResultDto(
             document.Id,

@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261202165310_AddDocumentIngestion";
+    public override string LastMigrationId => "20261210164559_AddDocumentChunks";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -86,6 +86,54 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("documents");
             });
 
+        modelBuilder.Entity("PrivateRag.Domain.Entities.DocumentChunk", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid")
+                    .HasColumnName("id");
+
+                b.Property<int>("CharacterCount")
+                    .HasColumnType("integer")
+                    .HasColumnName("character_count");
+
+                b.Property<int>("ChunkIndex")
+                    .HasColumnType("integer")
+                    .HasColumnName("chunk_index");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<Guid>("DocumentId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("document_id");
+
+                b.Property<int>("EndCharacterIndex")
+                    .HasColumnType("integer")
+                    .HasColumnName("end_character_index");
+
+                b.Property<int>("StartCharacterIndex")
+                    .HasColumnType("integer")
+                    .HasColumnName("start_character_index");
+
+                b.Property<string>("TextContent")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("text_content");
+
+                b.HasKey("Id");
+
+                b.HasIndex("DocumentId")
+                    .HasDatabaseName("ix_document_chunks_document_id");
+
+                b.HasIndex("DocumentId", "ChunkIndex")
+                    .IsUnique()
+                    .HasDatabaseName("ux_document_chunks_document_id_chunk_index");
+
+                b.ToTable("document_chunks");
+            });
+
         modelBuilder.Entity("PrivateRag.Domain.Entities.DocumentContent", b =>
             {
                 b.Property<Guid>("DocumentId")
@@ -103,6 +151,17 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("document_content");
             });
 
+        modelBuilder.Entity("PrivateRag.Domain.Entities.DocumentChunk", b =>
+            {
+                b.HasOne("PrivateRag.Domain.Entities.Document", "Document")
+                    .WithMany("Chunks")
+                    .HasForeignKey("DocumentId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Document");
+            });
+
         modelBuilder.Entity("PrivateRag.Domain.Entities.DocumentContent", b =>
             {
                 b.HasOne("PrivateRag.Domain.Entities.Document", "Document")
@@ -116,6 +175,8 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
 
         modelBuilder.Entity("PrivateRag.Domain.Entities.Document", b =>
             {
+                b.Navigation("Chunks");
+
                 b.Navigation("Content");
             });
 #pragma warning restore 612, 618

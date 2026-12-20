@@ -1,6 +1,6 @@
 # ADR-0005: Chunking strategy
 
-- Status: Accepted for the ingestion phase; revisit before embeddings
+- Status: Superseded by ADR-0008 (2026-12-20). Kept for history.
 - Date: 2026-12-20
 
 ## Context

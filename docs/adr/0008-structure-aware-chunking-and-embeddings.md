@@ -1,0 +1,44 @@
+# ADR-0008: Structure-aware chunking, context headers and embedding defaults
+
+- Status: Accepted (2026-12-20, Phase 4)
+- Date: 2026-12-20
+- Supersedes: [ADR-0005](0005-chunking-strategy.md) (fixed-size windows)
+
+## Context
+
+Vault's documents are leases, policies, contracts and letters, all with structure: titles, "Section 7" / "Article 5" headings, numbered clauses ("12.3 Subletting"), lists and tables. A fixed 1000-character window cuts clauses mid-sentence and gives each chunk no idea where it came from. A chunk such as "The tenant shall not…" is meaningless to an embedding model without "Lease Agreement › Clause 12 › Subletting".
+
+Embeddings also make the chunking choice expensive to reverse: changing how chunks are built after embedding means re-embedding the whole corpus. Vault §6.3 therefore recommends structure-aware chunking with a context header before the first embedding.
+
+## Decisions
+
+### D1 – Chunking
+
+Replace the fixed window with structure-first splitting, in `PrivateRag.Application/Chunks`:
+
+1. `StructureParser` turns the page-joined text into blocks with half-open offsets: headings (Markdown `#`, underlined titles, `Section|Article|Clause|Part|Chapter|Schedule N`, numbered clauses, ALL-CAPS lines), paragraphs, list runs and table rows (lines starting with `|`).
+2. A section stack (by heading level; numbered clauses get level = number of dot components) yields a section path per block, for example `Lease Agreement › Clause 12 › Subletting`.
+3. Blocks are packed greedily up to `Chunking:TargetSize` (2 000 characters ≈ 500 tokens), never past `Chunking:MaxSize` (2 400) once content is present. A heading is never left alone at the end of a chunk; heading-only chunks are merged into the next content.
+4. Oversized blocks are split on sentence boundaries, then word boundaries, then raw characters. A split never falls between the two halves of a UTF-16 surrogate pair.
+5. Adjacent chunks overlap by `Chunking:OverlapSize` (200 characters, 10%), starting at a sentence boundary; overlap is skipped when the next chunk starts with a heading. A trailing chunk smaller than `Chunking:MinSize` (1 000) is merged into its predecessor when the result fits `MaxSize`.
+6. Every chunk keeps its half-open offsets into the source text and its page range (`PageMap`), so citations stay exact. `TokenCount` is an estimate (`length / 4`) until the embedding model's tokenizer is wired in.
+
+### D2 – Context header
+
+Each chunk gets a context header `Title › Section path`, where the title is the document's file name without extension (the document type may prefix it, e.g. "Lease Agreement – lease_2024.pdf"). The header is embedded together with the chunk text (`header + "\n\n" + text`) but is not shown in citations. The header is stored in a new `context_header` column (migration in Phase 4 step 3) so the embedded input can be reproduced.
+
+### D3 – Embedding model
+
+Default: **`bge-m3` via Ollama** (`http://localhost:11434`), 1024 dimensions, multilingual, CPU-friendly, strong on long legal text. Gemini `gemini-embedding-001` is an opt-in alternative behind the same `IEmbeddingModel` interface; its key lives in user secrets. Embedding is off by default (`Embedding:Enabled = false`).
+
+### D4 – Storage
+
+Vectors live in a separate `chunk_embeddings` table, one row per chunk per model (`chunk_id`, `model_id`, `embedding vector`, `embedded_at`), with a unique `(chunk_id, model_id)` and an HNSW index for cosine distance. An `embedding_models` table records provider, model id and dimensions. This keeps vectors for several models side by side, so the M2 evaluation harness can compare them and a model switch does not destroy the old index.
+
+## Consequences
+
+- Chunks align with clauses and sections, so retrieval can return "Clause 12.3" as the citation anchor.
+- The context header adds roughly 10–30 tokens per chunk; that is the price for chunks that still make sense when embedded alone.
+- Parser heuristics (what counts as a heading) will be wrong on some layouts, especially PDF text with broken lines. The page text is used as-is, so poor extraction produces poor structure; the golden-question harness in M2 is where the heuristics get tuned.
+- Token sizes are estimated, not measured. `MaxSize` is conservative enough that real token counts stay within bge-m3's 8 192-token limit by a wide margin.
+- Because structure and header are fixed before the first embedding, a later change still requires re-embedding; the bulk re-embed endpoint and text-hash reuse keep that to changed chunks only.

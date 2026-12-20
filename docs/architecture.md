@@ -21,7 +21,7 @@ flowchart LR
 | Project | Depends on | Contains |
 |---|---|---|
 | `PrivateRag.Domain` | – | `Document` aggregate, `DocumentPage`, `DocumentChunk`, `DocumentStatus`, `DocumentType`, `ExtractionMethod` |
-| `PrivateRag.Application` | Domain | `IDocumentService`, `IIngestionQueue`, `IDocumentProcessor`, `ITextExtractor`, `IFileStorage`, `IDocumentChunkQueryService`, DTOs, `DocumentValidator`, `TextChunker`, `PageMap`, `ChunkingOptions`, `DocumentStorageOptions`, typed exceptions |
+| `PrivateRag.Application` | Domain | `IDocumentService`, `IIngestionQueue`, `IDocumentProcessor`, `ITextExtractor`, `IFileStorage`, `IDocumentChunkQueryService`, DTOs, `DocumentValidator`, `StructureParser`, `TextChunker`, `PageMap`, `ChunkingOptions`, `DocumentStorageOptions`, typed exceptions |
 | `PrivateRag.Infrastructure` | Application | `AppDbContext` + configurations, `DocumentService`, `DocumentProcessor`, `ChannelIngestionQueue`, `DocumentTextExtractor`, `LocalFileStorage`, DI extension |
 | `PrivateRag.Api` | all | `DocumentsController`, `DocumentChunksController`, `HealthController`, `SystemController`, `GlobalExceptionHandler`, `IngestionWorker`, `DatabaseHealthCheck` |
 
@@ -94,7 +94,11 @@ Line endings are normalised to `\n` so stored offsets stay stable. Encrypted PDF
 
 ## 6. Chunking
 
-`TextChunker` produces fixed-size, overlapping windows over the page-concatenated text (`Chunking:ChunkSize` = 1000, `Chunking:ChunkOverlap` = 200). Windows never split a UTF-16 surrogate pair (emoji, CJK extension characters); whitespace-only windows are skipped. Offsets are half-open `[start, end)`. `PageMap` converts each window to a page range (`page_start`..`page_end`). Strategy trade-offs are recorded in [ADR-0005](adr/0005-chunking-strategy.md).
+Chunking is structure-aware (see [ADR-0008](adr/0008-structure-aware-chunking-and-embeddings.md)). `StructureParser` splits the page-concatenated text into headings, paragraphs, list runs and tables and tracks a heading stack. Headings are recognised as Markdown `#` lines, underlined lines (`===`/`---`), keyword headings (`Section 7`, `Article IV`, `Clause 12.3 – Renewal`), numbered clauses (`12.3 Subletting`, guarded against years and ordinary sentences) and short ALL-CAPS lines. Every block gets a section path such as `Lease Agreement › Clause 12. Subletting › 12.3 Subletting` (levels are dropped from the left if the path exceeds `Chunking:MaxSectionPathLength`).
+
+`TextChunker` then packs whole blocks greedily up to `Chunking:TargetSize` characters (2000) without exceeding `Chunking:MaxSize` (2400) once a chunk has content; headings may be attached beyond that limit so a heading is never left alone at the end of a chunk. Blocks larger than `MaxSize` are split between table rows or list items first, otherwise at sentence ends, then whitespace, and finally between characters; splits never break a UTF-16 surrogate pair (emoji, CJK extension characters). Adjacent chunks overlap by up to `Chunking:OverlapSize` characters of the previous chunk's trailing sentences, except when the next chunk starts with a heading. A trailing chunk smaller than `Chunking:MinSize` is merged into its predecessor when the result stays within `MaxSize`. Each chunk records the section path of its first block and an estimated token count (`characters / Chunking:EstimatedCharsPerToken`, rounded up). These values prepare the `Title › Section path` context header that will be embedded together with the text in the embedding phase; they are not shown in citations.
+
+Offsets are half-open `[start, end)` into the page-concatenated text; `PageMap` converts each chunk to a page range (`page_start`..`page_end`). Fixed-size windows were rejected in [ADR-0005](adr/0005-chunking-strategy.md), which ADR-0008 supersedes.
 
 ## 7. Database schema
 
@@ -133,7 +137,8 @@ Errors use RFC 9457 ProblemDetails with `type`, `title`, `status`, `detail` and 
 | `DocumentStorage:BasePath` | `appsettings.json` | `storage/documents` |
 | `DocumentStorage:MaxFileSizeBytes` | `appsettings.json` | 10 MB |
 | `DocumentStorage:AllowedExtensions` | `appsettings.json` | `.txt`, `.md`, `.pdf` |
-| `Chunking:ChunkSize`, `Chunking:ChunkOverlap` | `appsettings.json` | 1000 / 200 |
+| `Chunking:TargetSize`, `Chunking:MaxSize`, `Chunking:MinSize`, `Chunking:OverlapSize` (characters) | `appsettings.json` | 2000 / 2400 / 1000 / 200 |
+| `Chunking:MaxSectionPathLength`, `Chunking:EstimatedCharsPerToken` | `appsettings.json` | 480 / 4 |
 | `Cors:AllowedOrigins` | `appsettings.json` | `http://localhost:3000` |
 | `NEXT_PUBLIC_API_BASE_URL` | frontend `.env.local` | `http://localhost:5000` |
 
@@ -160,7 +165,7 @@ The UI (`frontend/src`) is a single dashboard page composed of `HealthSection` a
 |---|---|---|
 | Embeddings | Status value reserved; no vectors | Embedding model + `Embedding` worker stage ([ADR-0002](adr/0002-vector-store-pgvector.md), [ADR-0003](adr/0003-local-first-llm.md)) |
 | Search | No retrieval endpoints | pgvector + PostgreSQL full-text hybrid search |
-| Chunking | Fixed windows | Structure-aware chunking once retrieval quality can be measured |
+| Chunking | Structure-aware blocks with section paths; token counts estimated from characters | Exact token counts from the bge-m3 tokenizer; tune sizes once retrieval quality can be measured |
 | Encryption | Plaintext on disk and in the database | Envelope encryption for files ([ADR-0006](adr/0006-encryption-at-rest.md)) |
 | Auth | Single local user, no auth | Local accounts if the app is ever exposed beyond localhost |
 | Queue durability | In-memory; restart resumes transient docs | Outbox table if several API instances are ever needed |

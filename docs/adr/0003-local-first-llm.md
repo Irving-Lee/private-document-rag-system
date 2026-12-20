@@ -1,15 +1,17 @@
 # ADR-0003: Default LLM mode – local-first
 
-- Status: Proposed (decide when answer generation is implemented)
+- Status: Accepted for embeddings (2026-12-20, Phase 4); answer generation still to be confirmed
 - Date: 2026-12-20
 
 ## Context
 
 Vault processes private legal, medical and financial documents. Cloud LLM providers (for example Google Gemini) offer better quality, but every retrieved chunk sent to a provider leaves the machine. A local model via Ollama keeps all data on-device but is slower and may be less accurate for clause-level questions.
 
-## Decision (proposed)
+## Decision
 
 Make "local-first" the default: answer generation and embeddings run against a local Ollama instance, and cloud providers are opt-in per request or per workspace setting with a visible privacy warning. Introduce an `ILanguageModel` / `IEmbeddingModel` abstraction so providers are pluggable, and keep prompts and retrieved context in an audit-friendly log (redactable) for debugging.
+
+Phase 4 applies this to embeddings: the default is `bge-m3` served by Ollama on `http://localhost:11434`; Gemini (`gemini-embedding-001`) is an opt-in provider that requires an API key in user secrets. Embedding is disabled by default until a provider is configured.
 
 ## Consequences
 

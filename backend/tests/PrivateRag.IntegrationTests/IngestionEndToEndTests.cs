@@ -30,7 +30,8 @@ public sealed class IngestionEndToEndTests : IClassFixture<ApiFixture>
         }
 
         using var client = _fixture.CreateClient();
-        var text = string.Concat(Enumerable.Repeat("The quick brown fox jumps over the lazy dog. ", 45));
+        var text = "# Lease Agreement\n\n## Clause 1. Term\n\n"
+            + string.Concat(Enumerable.Repeat("The quick brown fox jumps over the lazy dog. ", 90));
 
         var response = await UploadAsync(client, "notes.txt", text, ("docType", "Lease"), ("tags", "2025, draft"));
 
@@ -45,12 +46,26 @@ public sealed class IngestionEndToEndTests : IClassFixture<ApiFixture>
         Assert.Equal(64, document.GetProperty("contentHash").GetString()!.Length);
 
         var chunks = await client.GetFromJsonAsync<JsonElement>($"/api/documents/{id}/chunks");
-        Assert.Equal(3, chunks.GetProperty("total").GetInt32());
-        var first = chunks.GetProperty("items")[0];
+        Assert.Equal(2, chunks.GetProperty("total").GetInt32());
+
+        var items = chunks.GetProperty("items");
+        var first = items[0];
         Assert.Equal(0, first.GetProperty("chunkIndex").GetInt32());
         Assert.Equal(0, first.GetProperty("startOffset").GetInt32());
-        Assert.Equal(1000, first.GetProperty("endOffset").GetInt32());
         Assert.Equal(1, first.GetProperty("pageStart").GetInt32());
+        Assert.Equal("Lease Agreement", first.GetProperty("sectionPath").GetString());
+
+        var second = items[1];
+        Assert.Equal(1, second.GetProperty("chunkIndex").GetInt32());
+        Assert.Equal("Lease Agreement › Clause 1. Term", second.GetProperty("sectionPath").GetString());
+        Assert.True(second.GetProperty("endOffset").GetInt32() <= text.Length);
+        Assert.InRange(second.GetProperty("startOffset").GetInt32(), first.GetProperty("endOffset").GetInt32() - 200, first.GetProperty("endOffset").GetInt32());
+
+        foreach (var chunk in items.EnumerateArray())
+        {
+            var length = chunk.GetProperty("characterCount").GetInt32();
+            Assert.Equal((length + 3) / 4, chunk.GetProperty("tokenCount").GetInt32());
+        }
 
         var content = await client.GetFromJsonAsync<JsonElement>($"/api/documents/{id}/content");
         Assert.Equal(1, content.GetProperty("pages").GetArrayLength());

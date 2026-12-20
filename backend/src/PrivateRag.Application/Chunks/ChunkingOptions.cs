@@ -1,35 +1,56 @@
 namespace PrivateRag.Application.Chunks;
 
 /// <summary>
-/// Bound from the "Chunking" configuration section.
-/// Sizes are in UTF-16 code units; overlap is a percentage of the chunk size.
+/// Bound from the "Chunking" configuration section. Sizes are in UTF-16 code units.
+/// The chunker packs whole structural blocks (headings, paragraphs, list runs, tables)
+/// until <see cref="TargetSize"/>, never lets a chunk with content grow past
+/// <see cref="MaxSize"/>, and merges a trailing chunk smaller than <see cref="MinSize"/>.
 /// </summary>
 public sealed class ChunkingOptions
 {
     public const string SectionName = "Chunking";
 
-    public const int DefaultChunkSize = 1000;
-    public const int DefaultChunkOverlap = 200;
+    public const int DefaultTargetSize = 2000;
+    public const int DefaultMaxSize = 2400;
+    public const int DefaultMinSize = 1000;
+    public const int DefaultOverlapSize = 200;
 
-    public int ChunkSize { get; set; } = DefaultChunkSize;
+    /// <summary>Maximum length of a stored section path (database column is 512).</summary>
+    public const int MaxSectionPathLength = 480;
 
-    public int ChunkOverlap { get; set; } = DefaultChunkOverlap;
+    /// <summary>Rough characters per token used for <c>TokenCount</c> until a model tokenizer is wired in.</summary>
+    public const int EstimatedCharsPerToken = 4;
+
+    public int TargetSize { get; set; } = DefaultTargetSize;
+
+    public int MaxSize { get; set; } = DefaultMaxSize;
+
+    public int MinSize { get; set; } = DefaultMinSize;
+
+    public int OverlapSize { get; set; } = DefaultOverlapSize;
 
     public void Validate()
     {
-        if (ChunkSize <= 0)
+        if (TargetSize <= 0)
         {
-            throw new InvalidOperationException("Chunk size must be greater than 0.");
+            throw new InvalidOperationException("Chunk target size must be greater than 0.");
         }
 
-        if (ChunkOverlap < 0)
+        if (MaxSize < TargetSize)
         {
-            throw new InvalidOperationException("Chunk overlap must be greater than or equal to 0.");
+            throw new InvalidOperationException("Chunk max size must be greater than or equal to the target size.");
         }
 
-        if (ChunkOverlap >= ChunkSize)
+        if (MinSize <= 0 || MinSize > TargetSize)
         {
-            throw new InvalidOperationException("Chunk overlap must be less than chunk size.");
+            throw new InvalidOperationException("Chunk min size must be greater than 0 and not greater than the target size.");
+        }
+
+        if (OverlapSize < 0 || OverlapSize >= TargetSize)
+        {
+            throw new InvalidOperationException("Chunk overlap size must be between 0 (inclusive) and the target size (exclusive).");
         }
     }
+
+    public static int EstimateTokens(int characterCount) => (characterCount + EstimatedCharsPerToken - 1) / EstimatedCharsPerToken;
 }

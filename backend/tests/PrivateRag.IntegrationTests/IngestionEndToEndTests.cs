@@ -10,7 +10,8 @@ using PrivateRag.Infrastructure.Persistence;
 /// <summary>
 /// Drives the real pipeline: HTTP upload -> channel -> worker -> PostgreSQL.
 /// </summary>
-public sealed class IngestionEndToEndTests : IClassFixture<ApiFixture>
+[Collection(ApiCollection.Name)]
+public sealed class IngestionEndToEndTests
 {
     private readonly ApiFixture _fixture;
 

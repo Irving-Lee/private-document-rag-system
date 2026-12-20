@@ -8,7 +8,8 @@ using PrivateRag.Domain.Entities;
 using PrivateRag.Infrastructure.Persistence;
 
 /// <summary>pgvector schema and the raw-SQL <see cref="IChunkEmbeddingStore"/> (Phase 4 step 3).</summary>
-public sealed class PgvectorStorageTests : IClassFixture<ApiFixture>
+[Collection(ApiCollection.Name)]
+public sealed class PgvectorStorageTests
 {
     private readonly ApiFixture _fixture;
 

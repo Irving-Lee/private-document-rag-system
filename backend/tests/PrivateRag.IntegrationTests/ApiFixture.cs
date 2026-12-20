@@ -60,19 +60,11 @@ public sealed class ApiFixture : IAsyncLifetime
 
     private async Task StartApiAsync(string connectionString, bool truncateExisting)
     {
-        _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
-        {
-            builder.UseSetting("ConnectionStrings:DefaultConnection", connectionString);
-            builder.UseSetting("DocumentStorage:BasePath", StoragePath);
-            builder.UseSetting("Urls", "http://localhost:0");
-        });
-
-        using var scope = _factory.Services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-
-        // The vector type must exist before the API's data source can open a connection, so
-        // the extension is created on a plain connection first. A non-superuser database user
-        // may lack permission; the migration then reports the missing extension.
+        // The vector type must exist before the API's data source opens its first connection
+        // (Npgsql reads the database's types once per data source, and pgvector's resolver is
+        // fixed then). Create it on a plain connection before the host starts, because the
+        // ingestion worker queries the database as soon as it starts. A non-superuser database
+        // user may lack permission; the migration then reports the missing extension.
         await using (var connection = new NpgsqlConnection(connectionString))
         {
             await connection.OpenAsync();
@@ -86,6 +78,15 @@ public sealed class ApiFixture : IAsyncLifetime
             }
         }
 
+        _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("ConnectionStrings:DefaultConnection", connectionString);
+            builder.UseSetting("DocumentStorage:BasePath", StoragePath);
+            builder.UseSetting("Urls", "http://localhost:0");
+        });
+
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         await db.Database.MigrateAsync();
 
         if (truncateExisting)

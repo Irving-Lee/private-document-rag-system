@@ -1,9 +1,9 @@
+namespace PrivateRag.Infrastructure.SystemStatus;
+
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using PrivateRag.Application.SystemStatus;
 using PrivateRag.Infrastructure.Persistence;
-
-namespace PrivateRag.Infrastructure.SystemStatus;
 
 public sealed class DatabaseStatusService : IDatabaseStatusService
 {
@@ -20,10 +20,9 @@ public sealed class DatabaseStatusService : IDatabaseStatusService
 
     public async Task<DatabaseStatusResult> GetStatusAsync(CancellationToken cancellationToken = default)
     {
-        var databaseName = _dbContext.Database.GetDbConnection().Database;
-
         try
         {
+            var databaseName = _dbContext.Database.GetDbConnection().Database;
             var isConnected = await _dbContext.Database.CanConnectAsync(cancellationToken);
 
             return isConnected
@@ -35,7 +34,7 @@ public sealed class DatabaseStatusService : IDatabaseStatusService
         {
             _logger.LogWarning(exception, "PostgreSQL connectivity check failed.");
 
-            return new DatabaseStatusResult(false, ProviderName, databaseName,
+            return new DatabaseStatusResult(false, ProviderName, "unknown",
                 "Unable to connect to PostgreSQL. Verify the Docker container is running.");
         }
     }

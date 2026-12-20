@@ -4,7 +4,8 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Private Document RAG System",
-  description: "Phase 0 foundation for a private document RAG platform.",
+  description:
+    "Local-first document ingestion with background processing, page-level extraction and chunking for retrieval-augmented generation.",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

@@ -7,5 +7,7 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/PrivateRag.Api.Tests/PrivateRag.Api.Tests.csproj" />
+    <Project Path="tests/PrivateRag.Application.Tests/PrivateRag.Application.Tests.csproj" />
+    <Project Path="tests/PrivateRag.IntegrationTests/PrivateRag.IntegrationTests.csproj" />
   </Folder>
 </Solution>

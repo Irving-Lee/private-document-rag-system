@@ -1,42 +1,38 @@
+namespace PrivateRag.Infrastructure.Documents;
+
+using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Npgsql;
 using PrivateRag.Application.Abstractions;
 using PrivateRag.Application.Configuration;
 using PrivateRag.Application.Documents;
+using PrivateRag.Application.Ingestion;
 using PrivateRag.Domain.Entities;
 using PrivateRag.Domain.Enums;
 using PrivateRag.Infrastructure.Persistence;
 
-namespace PrivateRag.Infrastructure.Documents;
-
 public sealed class DocumentService : IDocumentService
 {
-    private const string NoTextMessage =
-        "No extractable text was found in this document. Phase 1 supports text-based files only and does not perform OCR.";
-
-    private const string ExtractionFailedMessage =
-        "Text extraction failed. The file was stored, but its text could not be read.";
+    private const string DuplicateHashConstraint = "ux_documents_content_hash";
 
     private readonly AppDbContext _db;
     private readonly IFileStorage _fileStorage;
-    private readonly ITextExtractor _textExtractor;
-    private readonly IDocumentChunkingService _documentChunkingService;
+    private readonly IIngestionQueue _ingestionQueue;
     private readonly DocumentStorageOptions _options;
     private readonly ILogger<DocumentService> _logger;
 
     public DocumentService(
         AppDbContext db,
         IFileStorage fileStorage,
-        ITextExtractor textExtractor,
-        IDocumentChunkingService documentChunkingService,
+        IIngestionQueue ingestionQueue,
         IOptions<DocumentStorageOptions> options,
         ILogger<DocumentService> logger)
     {
         _db = db;
         _fileStorage = fileStorage;
-        _textExtractor = textExtractor;
-        _documentChunkingService = documentChunkingService;
+        _ingestionQueue = ingestionQueue;
         _options = options.Value;
         _logger = logger;
     }
@@ -45,10 +41,12 @@ public sealed class DocumentService : IDocumentService
         Stream content,
         string originalFileName,
         long fileSizeBytes,
+        UploadDocumentOptions options,
         CancellationToken cancellationToken = default)
     {
-        var safeOriginalFileName = Path.GetFileName(originalFileName);
+        ArgumentNullException.ThrowIfNull(options);
 
+        var safeOriginalFileName = Path.GetFileName(originalFileName);
         var validationError = DocumentValidator.Validate(safeOriginalFileName, fileSizeBytes, _options);
         if (validationError is not null)
         {
@@ -56,84 +54,76 @@ public sealed class DocumentService : IDocumentService
         }
 
         var extension = Path.GetExtension(safeOriginalFileName).ToLowerInvariant();
-        var id = Guid.NewGuid();
-        var storedFileName = $"{id}{extension}";
+        var (docType, tags) = ParseMetadata(options);
 
-        var document = new Document
+        using var buffer = new MemoryStream();
+        await content.CopyToAsync(buffer, cancellationToken);
+
+        if (buffer.Length == 0)
         {
-            Id = id,
-            OriginalFileName = safeOriginalFileName,
-            StoredFileName = storedFileName,
-            ContentType = ResolveContentType(extension),
-            Extension = extension,
-            FileSizeBytes = fileSizeBytes,
-            Status = DocumentStatus.Uploaded,
-            CreatedAtUtc = DateTimeOffset.UtcNow
-        };
+            throw new DocumentValidationException("The uploaded file is empty.");
+        }
 
-        document.StoragePath = await _fileStorage.SaveAsync(storedFileName, content, cancellationToken);
+        if (buffer.Length > _options.MaxFileSizeBytes)
+        {
+            throw new DocumentValidationException(
+                $"The uploaded file is too large. Maximum allowed size is {DocumentValidator.FormatSize(_options.MaxFileSizeBytes)}.");
+        }
+
+        var contentHash = Convert.ToHexStringLower(SHA256.HashData(buffer.GetBuffer().AsSpan(0, (int)buffer.Length)));
+
+        var duplicate = await FindByHashAsync(contentHash, cancellationToken);
+        if (duplicate is not null)
+        {
+            return new UploadResultDto(ToSummary(duplicate), IsDuplicate: true);
+        }
+
+        var id = Guid.NewGuid();
+        var storedFileName = $"{id:N}{extension}";
+        buffer.Position = 0;
+        await _fileStorage.SaveAsync(storedFileName, buffer, cancellationToken);
+
+        var document = Document.Create(
+            id,
+            safeOriginalFileName,
+            storedFileName,
+            contentHash,
+            ResolveContentType(extension),
+            extension,
+            buffer.Length,
+            docType,
+            tags,
+            options.DocumentDate,
+            DateTimeOffset.UtcNow);
+
+        _db.Documents.Add(document);
 
         try
         {
-            _db.Documents.Add(document);
             await _db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException exception) when (IsContentHashViolation(exception))
+        {
+            // A concurrent upload of the same file won the race; treat ours as the duplicate.
+            _fileStorage.Delete(storedFileName);
+            _db.Entry(document).State = EntityState.Detached;
+
+            duplicate = await FindByHashAsync(contentHash, cancellationToken);
+            if (duplicate is not null)
+            {
+                return new UploadResultDto(ToSummary(duplicate), IsDuplicate: true);
+            }
+
+            throw;
         }
         catch
         {
-            _fileStorage.Delete(document.StoragePath);
+            _fileStorage.Delete(storedFileName);
             throw;
         }
 
-        document.Status = DocumentStatus.Processing;
-        document.UpdatedAtUtc = DateTimeOffset.UtcNow;
-        await _db.SaveChangesAsync(cancellationToken);
-
-        try
-        {
-            var absolutePath = _fileStorage.GetFullPath(document.StoragePath);
-            var extractedText = await _textExtractor.ExtractAsync(absolutePath, extension, cancellationToken);
-
-            if (string.IsNullOrWhiteSpace(extractedText))
-            {
-                document.Status = DocumentStatus.Failed;
-                document.ErrorMessage = NoTextMessage;
-            }
-            else
-            {
-                _db.DocumentContents.Add(new DocumentContent
-                {
-                    DocumentId = document.Id,
-                    ExtractedText = extractedText,
-                    CreatedAtUtc = DateTimeOffset.UtcNow
-                });
-
-                document.Status = DocumentStatus.Processed;
-                document.ProcessedAtUtc = DateTimeOffset.UtcNow;
-            }
-        }
-        catch (Exception exception)
-        {
-            _logger.LogError(exception, "Text extraction failed for document {DocumentId}", document.Id);
-
-            document.Status = DocumentStatus.Failed;
-            document.ErrorMessage = ExtractionFailedMessage;
-        }
-
-        document.UpdatedAtUtc = DateTimeOffset.UtcNow;
-        await _db.SaveChangesAsync(cancellationToken);
-
-        if (document.Status == DocumentStatus.Processed)
-        {
-            await _documentChunkingService.RebuildChunksAsync(document.Id, cancellationToken);
-        }
-
-        return new UploadResultDto(
-            document.Id,
-            document.OriginalFileName,
-            document.Status.ToString(),
-            document.ErrorMessage,
-            document.CreatedAtUtc,
-            document.ProcessedAtUtc);
+        await _ingestionQueue.EnqueueAsync(document.Id, cancellationToken);
+        return new UploadResultDto(ToSummary(document), IsDuplicate: false);
     }
 
     public async Task<IReadOnlyList<DocumentSummaryDto>> GetAllAsync(CancellationToken cancellationToken = default)
@@ -166,69 +156,130 @@ public sealed class DocumentService : IDocumentService
             return null;
         }
 
-        var extractedText = await _db.DocumentContents
+        var pages = await _db.DocumentPages
             .AsNoTracking()
-            .Where(content => content.DocumentId == id)
-            .Select(content => content.ExtractedText)
-            .FirstOrDefaultAsync(cancellationToken);
+            .Where(page => page.DocumentId == id)
+            .OrderBy(page => page.PageNumber)
+            .Select(page => new DocumentPageDto(
+                page.PageNumber,
+                page.ExtractedText,
+                page.ExtractionMethod.ToString(),
+                page.OcrConfidence))
+            .ToListAsync(cancellationToken);
 
         return new DocumentContentDto(
             document.Id,
             document.OriginalFileName,
             document.Status.ToString(),
             document.ErrorMessage,
-            extractedText);
+            pages);
+    }
+
+    public async Task<DocumentSummaryDto> RequestReindexAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        var document = await _db.Documents.FirstOrDefaultAsync(document => document.Id == id, cancellationToken)
+            ?? throw new DocumentNotFoundException(id);
+
+        if (!document.CanReindex)
+        {
+            throw new DocumentConflictException(
+                $"A document with status '{document.Status}' cannot be reindexed.");
+        }
+
+        document.RequestReindex(DateTimeOffset.UtcNow);
+        await _db.SaveChangesAsync(cancellationToken);
+        await _ingestionQueue.EnqueueAsync(document.Id, cancellationToken);
+
+        return ToSummary(document);
     }
 
     public async Task<bool> DeleteAsync(Guid id, CancellationToken cancellationToken = default)
     {
-        var document = await _db.Documents.FirstOrDefaultAsync(
-            document => document.Id == id,
-            cancellationToken);
+        var document = await _db.Documents.FirstOrDefaultAsync(document => document.Id == id, cancellationToken);
 
         if (document is null)
         {
             return false;
         }
 
+        // Remove the file first so a failure here leaves the record intact for a retry.
+        _fileStorage.Delete(document.StoredFileName);
+
         _db.Documents.Remove(document);
         await _db.SaveChangesAsync(cancellationToken);
-
-        try
-        {
-            _fileStorage.Delete(document.StoragePath);
-        }
-        catch (Exception exception)
-        {
-            _logger.LogWarning(exception, "Could not delete stored file for document {DocumentId}", document.Id);
-        }
 
         return true;
     }
 
-    private static DocumentSummaryDto ToSummary(Document document)
+    public DocumentConfigurationDto GetConfiguration() => new(
+        _options.AllowedExtensions.Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
+        _options.MaxFileSizeBytes,
+        DocumentStorageOptions.MaxFileNameLength,
+        Enum.GetNames<DocumentType>());
+
+    private async Task<Document?> FindByHashAsync(string contentHash, CancellationToken cancellationToken) =>
+        await _db.Documents
+            .AsNoTracking()
+            .FirstOrDefaultAsync(document => document.ContentHash == contentHash, cancellationToken);
+
+    private static bool IsContentHashViolation(DbUpdateException exception) =>
+        exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } postgres &&
+        string.Equals(postgres.ConstraintName, DuplicateHashConstraint, StringComparison.Ordinal);
+
+    private static (DocumentType DocType, List<string> Tags) ParseMetadata(UploadDocumentOptions options)
     {
-        return new DocumentSummaryDto(
-            document.Id,
-            document.OriginalFileName,
-            document.ContentType,
-            document.Extension,
-            document.FileSizeBytes,
-            document.Status.ToString(),
-            document.ErrorMessage,
-            document.CreatedAtUtc,
-            document.UpdatedAtUtc,
-            document.ProcessedAtUtc);
+        var docType = DocumentType.Other;
+
+        if (!string.IsNullOrWhiteSpace(options.DocType) &&
+            !Enum.TryParse(options.DocType.Trim(), ignoreCase: true, out docType))
+        {
+            throw new DocumentValidationException(
+                $"Unknown document type '{options.DocType}'. Allowed types: {string.Join(", ", Enum.GetNames<DocumentType>())}.");
+        }
+
+        var tags = options.Tags
+            .Select(tag => tag.Trim())
+            .Where(tag => tag.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (tags.Count > DocumentStorageOptions.MaxTagCount)
+        {
+            throw new DocumentValidationException($"At most {DocumentStorageOptions.MaxTagCount} tags are allowed.");
+        }
+
+        if (tags.Any(tag => tag.Length > DocumentStorageOptions.MaxTagLength))
+        {
+            throw new DocumentValidationException(
+                $"Tags must be {DocumentStorageOptions.MaxTagLength} characters or fewer.");
+        }
+
+        return (docType, tags);
     }
 
-    private static string ResolveContentType(string extension)
+    private static DocumentSummaryDto ToSummary(Document document) => new(
+        document.Id,
+        document.OriginalFileName,
+        document.ContentType,
+        document.Extension,
+        document.FileSizeBytes,
+        document.Status.ToString(),
+        document.DocType.ToString(),
+        document.Tags.AsReadOnly(),
+        document.DocumentDate,
+        document.PageCount,
+        document.ErrorMessage,
+        document.QuarantineReason,
+        document.ContentHash,
+        document.CreatedAtUtc,
+        document.UpdatedAtUtc,
+        document.ProcessedAtUtc);
+
+    private static string ResolveContentType(string extension) => extension switch
     {
-        return extension.ToLowerInvariant() switch
-        {
-            ".txt" => "text/plain",
-            ".md" => "text/markdown",
-            ".pdf" => "application/pdf",
-            _ => "application/octet-stream"
-        };
-    }
+        ".txt" => "text/plain",
+        ".md" => "text/markdown",
+        ".pdf" => "application/pdf",
+        _ => "application/octet-stream"
+    };
 }

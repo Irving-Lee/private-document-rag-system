@@ -1,8 +1,8 @@
+namespace PrivateRag.Infrastructure.Persistence.Configurations;
+
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using PrivateRag.Domain.Entities;
-
-namespace PrivateRag.Infrastructure.Persistence.Configurations;
 
 public sealed class DocumentChunkConfiguration : IEntityTypeConfiguration<DocumentChunk>
 {
@@ -12,39 +12,18 @@ public sealed class DocumentChunkConfiguration : IEntityTypeConfiguration<Docume
 
         builder.HasKey(chunk => chunk.Id);
 
-        builder.Property(chunk => chunk.Id)
-            .HasColumnName("id");
-
-        builder.Property(chunk => chunk.DocumentId)
-            .HasColumnName("document_id")
-            .IsRequired();
-
-        builder.Property(chunk => chunk.ChunkIndex)
-            .HasColumnName("chunk_index")
-            .IsRequired();
-
-        builder.Property(chunk => chunk.TextContent)
-            .HasColumnName("text_content")
-            .IsRequired();
-
-        builder.Property(chunk => chunk.CharacterCount)
-            .HasColumnName("character_count")
-            .IsRequired();
-
-        builder.Property(chunk => chunk.StartCharacterIndex)
-            .HasColumnName("start_character_index")
-            .IsRequired();
-
-        builder.Property(chunk => chunk.EndCharacterIndex)
-            .HasColumnName("end_character_index")
-            .IsRequired();
-
-        builder.Property(chunk => chunk.CreatedAt)
-            .HasColumnName("created_at")
-            .IsRequired();
-
-        builder.HasIndex(chunk => chunk.DocumentId)
-            .HasDatabaseName("ix_document_chunks_document_id");
+        builder.Property(chunk => chunk.Id).HasColumnName("id");
+        builder.Property(chunk => chunk.DocumentId).HasColumnName("document_id").IsRequired();
+        builder.Property(chunk => chunk.ChunkIndex).HasColumnName("chunk_index").IsRequired();
+        builder.Property(chunk => chunk.TextContent).HasColumnName("text_content").IsRequired();
+        builder.Property(chunk => chunk.CharacterCount).HasColumnName("character_count").IsRequired();
+        builder.Property(chunk => chunk.StartOffset).HasColumnName("start_offset").IsRequired();
+        builder.Property(chunk => chunk.EndOffset).HasColumnName("end_offset").IsRequired();
+        builder.Property(chunk => chunk.PageStart).HasColumnName("page_start").IsRequired();
+        builder.Property(chunk => chunk.PageEnd).HasColumnName("page_end").IsRequired();
+        builder.Property(chunk => chunk.SectionPath).HasColumnName("section_path").HasMaxLength(512);
+        builder.Property(chunk => chunk.TokenCount).HasColumnName("token_count");
+        builder.Property(chunk => chunk.CreatedAt).HasColumnName("created_at").IsRequired();
 
         builder.HasIndex(chunk => new { chunk.DocumentId, chunk.ChunkIndex })
             .IsUnique()

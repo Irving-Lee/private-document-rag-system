@@ -1,7 +1,7 @@
+namespace PrivateRag.Infrastructure.Persistence;
+
 using Microsoft.EntityFrameworkCore;
 using PrivateRag.Domain.Entities;
-
-namespace PrivateRag.Infrastructure.Persistence;
 
 public sealed class AppDbContext : DbContext
 {
@@ -10,7 +10,7 @@ public sealed class AppDbContext : DbContext
     }
 
     public DbSet<Document> Documents => Set<Document>();
-    public DbSet<DocumentContent> DocumentContents => Set<DocumentContent>();
+    public DbSet<DocumentPage> DocumentPages => Set<DocumentPage>();
     public DbSet<DocumentChunk> DocumentChunks => Set<DocumentChunk>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)

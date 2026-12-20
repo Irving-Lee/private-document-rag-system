@@ -1,5 +1,10 @@
 namespace PrivateRag.Domain.Entities;
 
+/// <summary>
+/// A chunk of a document's extracted text.
+/// Offsets are UTF-16 code-unit positions into the joined page text and use a
+/// half-open range: <c>[StartOffset, EndOffset)</c>.
+/// </summary>
 public sealed class DocumentChunk
 {
     private DocumentChunk()
@@ -10,9 +15,13 @@ public sealed class DocumentChunk
         Guid documentId,
         int chunkIndex,
         string textContent,
-        int startCharacterIndex,
-        int endCharacterIndex,
-        DateTimeOffset createdAt)
+        int startOffset,
+        int endOffset,
+        int pageStart,
+        int pageEnd,
+        DateTimeOffset createdAt,
+        string? sectionPath = null,
+        int? tokenCount = null)
     {
         if (documentId == Guid.Empty)
         {
@@ -29,14 +38,29 @@ public sealed class DocumentChunk
             throw new ArgumentException("Chunk text content cannot be empty.", nameof(textContent));
         }
 
-        if (startCharacterIndex < 0)
+        if (startOffset < 0)
         {
-            throw new ArgumentOutOfRangeException(nameof(startCharacterIndex), "Start character index cannot be negative.");
+            throw new ArgumentOutOfRangeException(nameof(startOffset), "Start offset cannot be negative.");
         }
 
-        if (endCharacterIndex < startCharacterIndex)
+        if (endOffset <= startOffset)
         {
-            throw new ArgumentOutOfRangeException(nameof(endCharacterIndex), "End character index cannot be before the start character index.");
+            throw new ArgumentOutOfRangeException(nameof(endOffset), "End offset must be greater than the start offset.");
+        }
+
+        if (pageStart < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(pageStart), "Start page must be 1 or greater.");
+        }
+
+        if (pageEnd < pageStart)
+        {
+            throw new ArgumentOutOfRangeException(nameof(pageEnd), "End page cannot be before the start page.");
+        }
+
+        if (tokenCount < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(tokenCount), "Token count cannot be negative.");
         }
 
         Id = Guid.NewGuid();
@@ -44,8 +68,12 @@ public sealed class DocumentChunk
         ChunkIndex = chunkIndex;
         TextContent = textContent;
         CharacterCount = textContent.Length;
-        StartCharacterIndex = startCharacterIndex;
-        EndCharacterIndex = endCharacterIndex;
+        StartOffset = startOffset;
+        EndOffset = endOffset;
+        PageStart = pageStart;
+        PageEnd = pageEnd;
+        SectionPath = sectionPath;
+        TokenCount = tokenCount;
         CreatedAt = createdAt;
     }
 
@@ -61,9 +89,17 @@ public sealed class DocumentChunk
 
     public int CharacterCount { get; private set; }
 
-    public int StartCharacterIndex { get; private set; }
+    public int StartOffset { get; private set; }
 
-    public int EndCharacterIndex { get; private set; }
+    public int EndOffset { get; private set; }
+
+    public int PageStart { get; private set; }
+
+    public int PageEnd { get; private set; }
+
+    public string? SectionPath { get; private set; }
+
+    public int? TokenCount { get; private set; }
 
     public DateTimeOffset CreatedAt { get; private set; }
 }

@@ -1,14 +1,14 @@
-﻿"use client";
+"use client";
 
 import { useCallback, useEffect, useState } from "react";
 import DocumentsSection from "@/components/DocumentsSection";
 import {
-  API_BASE_URL,
   fetchDatabaseStatus,
   fetchHealth,
   type DatabaseStatus,
   type HealthStatus,
 } from "@/lib/api";
+import { API_BASE_URL } from "@/lib/apiClient";
 
 type ViewState<T> =
   | { state: "loading" }
@@ -40,7 +40,7 @@ export default function HomePage() {
     );
   }, []);
 
-   useEffect(() => {
+  useEffect(() => {
     const timeoutId = window.setTimeout(() => {
       void load();
     }, 0);
@@ -53,8 +53,8 @@ export default function HomePage() {
       <header className="header">
         <h1>Private Document RAG System</h1>
         <p className="lede">
-          A private, self-hosted platform for document ingestion, retrieval, and
-          grounded question answering.
+          A private, self-hosted platform for document ingestion and retrieval.
+          Answers with citations are planned for later phases.
         </p>
       </header>
 
@@ -62,9 +62,9 @@ export default function HomePage() {
         <article className="card">
           <h2>Backend API</h2>
           <p className="endpoint">{API_BASE_URL}/health</p>
-          {health.state === "loading" && <p className="muted">Checkingâ€¦</p>}
+          {health.state === "loading" && <p className="muted">Checking&hellip;</p>}
           {health.state === "error" && (
-            <p className="bad">Unreachable â€” {health.message}</p>
+            <p className="bad">Unreachable &mdash; {health.message}</p>
           )}
           {health.state === "ok" && (
             <>
@@ -78,9 +78,9 @@ export default function HomePage() {
         <article className="card">
           <h2>Database</h2>
           <p className="endpoint">{API_BASE_URL}/api/system/database-status</p>
-          {database.state === "loading" && <p className="muted">Checkingâ€¦</p>}
+          {database.state === "loading" && <p className="muted">Checking&hellip;</p>}
           {database.state === "error" && (
-            <p className="bad">Unreachable â€” {database.message}</p>
+            <p className="bad">Unreachable &mdash; {database.message}</p>
           )}
           {database.state === "ok" && (
             <>
@@ -105,13 +105,12 @@ export default function HomePage() {
 
       <footer className="footer">
         <p className="muted">
-          Phase 0 provides the project foundation, health checks, and database
-          connectivity only. Document upload, parsing, chunking, embeddings,
-          vector search, citations, authentication, and audit logging are planned
-          for later phases.
+          Phase 3.1 ingests .txt, .md and text-based .pdf files, extracts text
+          per page, and chunks documents in a background worker. Embeddings,
+          semantic search, OCR, chat and authentication are planned for later
+          phases.
         </p>
       </footer>
     </main>
   );
 }
-

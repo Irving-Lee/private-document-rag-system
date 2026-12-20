@@ -1,5 +1,27 @@
+import { request } from "./apiClient";
 
-export type DocumentStatus = "Uploaded" | "Processing" | "Processed" | "Failed";
+export const TRANSIENT_STATUSES = [
+  "Uploaded",
+  "Extracting",
+  "Chunking",
+  "Embedding",
+] as const;
+
+export type DocumentStatus =
+  | (typeof TRANSIENT_STATUSES)[number]
+  | "Ready"
+  | "Failed"
+  | "Quarantined";
+
+export const DOCUMENT_TYPES = [
+  "Other",
+  "Tax",
+  "Medical",
+  "Insurance",
+  "Lease",
+  "Contract",
+  "Manual",
+] as const;
 
 export type DocumentSummary = {
   id: string;
@@ -8,19 +30,23 @@ export type DocumentSummary = {
   extension: string;
   fileSizeBytes: number;
   status: DocumentStatus;
+  docType: string;
+  tags: string[];
+  documentDate: string | null;
+  pageCount: number;
   errorMessage: string | null;
+  quarantineReason: string | null;
+  contentHash: string;
   createdAtUtc: string;
   updatedAtUtc: string | null;
   processedAtUtc: string | null;
 };
 
-export type UploadDocumentResult = {
-  id: string;
-  originalFileName: string;
-  status: DocumentStatus;
-  errorMessage: string | null;
-  createdAtUtc: string;
-  processedAtUtc: string | null;
+export type DocumentPage = {
+  pageNumber: number;
+  text: string;
+  extractionMethod: string;
+  ocrConfidence: number | null;
 };
 
 export type DocumentContent = {
@@ -28,7 +54,7 @@ export type DocumentContent = {
   originalFileName: string;
   status: DocumentStatus;
   errorMessage: string | null;
-  extractedText: string | null;
+  pages: DocumentPage[];
 };
 
 export type DocumentChunk = {
@@ -37,155 +63,75 @@ export type DocumentChunk = {
   chunkIndex: number;
   textContent: string;
   characterCount: number;
-  startCharacterIndex: number;
-  endCharacterIndex: number;
+  startOffset: number;
+  endOffset: number;
+  pageStart: number;
+  pageEnd: number;
+  sectionPath: string | null;
+  tokenCount: number | null;
   createdAt: string;
 };
 
-export type RebuildDocumentChunksResult = {
-  documentId: string;
-  chunkCount: number;
-  chunkSize: number;
-  chunkOverlap: number;
+export type PagedResult<T> = { items: T[]; total: number };
+
+export type DocumentConfiguration = {
+  allowedExtensions: string[];
+  maxFileSizeBytes: number;
+  maxFileNameLength: number;
+  allowedDocumentTypes: string[];
 };
 
-const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") ||
-  "http://localhost:5000";
+export type UploadMetadata = {
+  docType: string;
+  tags: string;
+  documentDate: string;
+};
 
-async function readErrorMessage(response: Response): Promise<string> {
-  const fallback = `Request failed with status ${response.status}`;
-
-  try {
-    const contentType = response.headers.get("content-type") || "";
-
-    if (contentType.includes("application/json")) {
-      const body = await response.json();
-
-      if (typeof body === "string") {
-        return body;
-      }
-
-      if (body?.message && typeof body.message === "string") {
-        return body.message;
-      }
-
-      if (body?.error && typeof body.error === "string") {
-        return body.error;
-      }
-
-      if (body?.title && typeof body.title === "string") {
-        return body.title;
-      }
-
-      if (body?.detail && typeof body.detail === "string") {
-        return body.detail;
-      }
-
-      return JSON.stringify(body);
-    }
-
-    const text = await response.text();
-    return text || fallback;
-  } catch {
-    return fallback;
-  }
+export function isTransient(status: DocumentStatus): boolean {
+  return (TRANSIENT_STATUSES as readonly string[]).includes(status);
 }
 
-export async function uploadDocument(
-  file: File
-): Promise<UploadDocumentResult> {
-  const formData = new FormData();
-  formData.append("file", file);
+export function uploadDocument(file: File, metadata: UploadMetadata) {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("docType", metadata.docType);
 
-  const response = await fetch(`${API_BASE_URL}/api/documents/upload`, {
+  if (metadata.tags.trim().length > 0) {
+    form.append("tags", metadata.tags);
+  }
+
+  if (metadata.documentDate) {
+    form.append("documentDate", metadata.documentDate);
+  }
+
+  return request<DocumentSummary>("/api/documents", { method: "POST", body: form });
+}
+
+export function getDocuments() {
+  return request<DocumentSummary[]>("/api/documents");
+}
+
+export function getDocumentConfiguration() {
+  return request<DocumentConfiguration>("/api/documents/config");
+}
+
+export function getDocumentContent(documentId: string) {
+  return request<DocumentContent>(`/api/documents/${encodeURIComponent(documentId)}/content`);
+}
+
+export function getDocumentChunks(documentId: string, skip = 0, take = 100) {
+  const query = new URLSearchParams({ skip: String(skip), take: String(take) });
+  return request<PagedResult<DocumentChunk>>(
+    `/api/documents/${encodeURIComponent(documentId)}/chunks?${query}`,
+  );
+}
+
+export function reindexDocument(documentId: string) {
+  return request<DocumentSummary>(`/api/documents/${encodeURIComponent(documentId)}/reindex`, {
     method: "POST",
-    body: formData,
   });
-
-  if (!response.ok) {
-    throw new Error(await readErrorMessage(response));
-  }
-
-  return response.json();
 }
 
-export async function getDocuments(): Promise<DocumentSummary[]> {
-  const response = await fetch(`${API_BASE_URL}/api/documents`, {
-    method: "GET",
-    cache: "no-store",
-  });
-
-  if (!response.ok) {
-    throw new Error(await readErrorMessage(response));
-  }
-
-  return response.json();
-}
-
-export async function getDocumentContent(
-  documentId: string
-): Promise<DocumentContent> {
-  const response = await fetch(
-    `${API_BASE_URL}/api/documents/${encodeURIComponent(documentId)}/content`,
-    {
-      method: "GET",
-      cache: "no-store",
-    }
-  );
-
-  if (!response.ok) {
-    throw new Error(await readErrorMessage(response));
-  }
-
-  return response.json();
-}
-
-export async function deleteDocument(documentId: string): Promise<void> {
-  const response = await fetch(
-    `${API_BASE_URL}/api/documents/${encodeURIComponent(documentId)}`,
-    {
-      method: "DELETE",
-    }
-  );
-
-  if (!response.ok) {
-    throw new Error(await readErrorMessage(response));
-  }
-}
-
-
-export async function getDocumentChunks(
-  documentId: string
-): Promise<DocumentChunk[]> {
-  const response = await fetch(
-    `${API_BASE_URL}/api/documents/${encodeURIComponent(documentId)}/chunks`,
-    {
-      method: "GET",
-      cache: "no-store",
-    }
-  );
-
-  if (!response.ok) {
-    throw new Error(await readErrorMessage(response));
-  }
-
-  return response.json();
-}
-
-export async function rebuildDocumentChunks(
-  documentId: string
-): Promise<RebuildDocumentChunksResult> {
-  const response = await fetch(
-    `${API_BASE_URL}/api/documents/${encodeURIComponent(documentId)}/chunks/rebuild`,
-    {
-      method: "POST",
-    }
-  );
-
-  if (!response.ok) {
-    throw new Error(await readErrorMessage(response));
-  }
-
-  return response.json();
+export function deleteDocument(documentId: string) {
+  return request<void>(`/api/documents/${encodeURIComponent(documentId)}`, { method: "DELETE" });
 }

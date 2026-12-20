@@ -1,57 +1,38 @@
+namespace PrivateRag.Api.Controllers;
+
 using Microsoft.AspNetCore.Mvc;
 using PrivateRag.Application.Abstractions;
-
-namespace PrivateRag.Api.Controllers;
+using PrivateRag.Application.Documents;
 
 [ApiController]
 [Route("api/documents/{documentId:guid}/chunks")]
 public sealed class DocumentChunksController : ControllerBase
 {
-    private readonly IDocumentChunkingService _documentChunkingService;
+    private const int DefaultPageSize = 100;
+    private const int MaxPageSize = 500;
 
-    public DocumentChunksController(IDocumentChunkingService documentChunkingService)
+    private readonly IDocumentChunkQueryService _chunkQueryService;
+
+    public DocumentChunksController(IDocumentChunkQueryService chunkQueryService)
     {
-        _documentChunkingService = documentChunkingService;
+        _chunkQueryService = chunkQueryService;
     }
 
+    /// <summary>Returns chunks in document order, paged with skip/take.</summary>
     [HttpGet]
-    public async Task<IActionResult> GetChunks(
+    [ProducesResponseType(typeof(PagedResultDto<DocumentChunkDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<PagedResultDto<DocumentChunkDto>>> GetChunks(
         Guid documentId,
-        CancellationToken cancellationToken)
+        [FromQuery] int skip = 0,
+        [FromQuery] int take = DefaultPageSize,
+        CancellationToken cancellationToken = default)
     {
-        var chunks = await _documentChunkingService.GetChunksAsync(
-            documentId,
-            cancellationToken);
+        skip = Math.Max(0, skip);
+        take = Math.Clamp(take, 1, MaxPageSize);
 
-        if (chunks is null)
-        {
-            return NotFound();
-        }
+        var chunks = await _chunkQueryService.GetChunksAsync(documentId, skip, take, cancellationToken);
 
-        return Ok(chunks);
-    }
-
-    [HttpPost("rebuild")]
-    public async Task<IActionResult> RebuildChunks(
-        Guid documentId,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            var result = await _documentChunkingService.RebuildChunksAsync(
-                documentId,
-                cancellationToken);
-
-            return Ok(result);
-        }
-        catch (InvalidOperationException exception)
-        {
-            if (exception.Message.Contains("not found", StringComparison.OrdinalIgnoreCase))
-            {
-                return NotFound(new { error = exception.Message });
-            }
-
-            return BadRequest(new { error = exception.Message });
-        }
+        return chunks is null ? NotFound() : Ok(chunks);
     }
 }

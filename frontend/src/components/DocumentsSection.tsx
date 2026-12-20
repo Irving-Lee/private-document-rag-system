@@ -1,290 +1,308 @@
 "use client";
 
-import { ChangeEvent, useEffect, useMemo, useState } from "react";
+import { ChangeEvent, useCallback, useEffect, useMemo, useState } from "react";
 import {
   deleteDocument,
+  DOCUMENT_TYPES,
   DocumentChunk,
   DocumentContent,
+  DocumentConfiguration,
   DocumentSummary,
   getDocumentChunks,
+  getDocumentConfiguration,
   getDocumentContent,
   getDocuments,
-  rebuildDocumentChunks,
+  isTransient,
+  reindexDocument,
   uploadDocument,
 } from "@/lib/documents";
 
-const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
-const ALLOWED_EXTENSIONS = [".txt", ".md", ".pdf"];
+const FALLBACK_CONFIG: DocumentConfiguration = {
+  allowedExtensions: [".txt", ".md", ".pdf"],
+  maxFileSizeBytes: 10 * 1024 * 1024,
+  maxFileNameLength: 255,
+  allowedDocumentTypes: [...DOCUMENT_TYPES],
+};
 
-export default function DocumentsSection() {
-  const [documents, setDocuments] = useState<DocumentSummary[]>([]);
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [selectedContent, setSelectedContent] =
-    useState<DocumentContent | null>(null);
+const POLL_INTERVAL_MS = 1500;
+const CHUNK_PAGE_SIZE = 50;
 
-  const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(
-    null,
-  );
+type TextView = { documentId: string; content: DocumentContent | null };
+type ChunkView = { documentId: string; fileName: string; items: DocumentChunk[]; total: number };
 
-  const [selectedChunkDocumentId, setSelectedChunkDocumentId] = useState<
-    string | null
-  >(null);
-  const [chunks, setChunks] = useState<DocumentChunk[]>([]);
+function errorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error ? error.message : fallback;
+}
 
-  const [isLoadingDocuments, setIsLoadingDocuments] = useState(false);
-  const [isUploading, setIsUploading] = useState(false);
-  const [isLoadingContent, setIsLoadingContent] = useState(false);
-  const [isLoadingChunks, setIsLoadingChunks] = useState(false);
-  const [isRebuildingChunks, setIsRebuildingChunks] = useState(false);
-
-  const [deletingDocumentId, setDeletingDocumentId] = useState<string | null>(
-    null,
-  );
-
-  const [uploadMessage, setUploadMessage] = useState<string | null>(null);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [chunkMessage, setChunkMessage] = useState<string | null>(null);
-
-  const selectedFileExtension = useMemo(() => {
-    if (!selectedFile) {
-      return "";
-    }
-
-    const lastDotIndex = selectedFile.name.lastIndexOf(".");
-    return lastDotIndex >= 0
-      ? selectedFile.name.slice(lastDotIndex).toLowerCase()
-      : "";
-  }, [selectedFile]);
-
-  async function refreshDocuments() {
-    setIsLoadingDocuments(true);
-    setErrorMessage(null);
-
-    try {
-      const result = await getDocuments();
-      setDocuments(result);
-    } catch (error) {
-      setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : "Failed to load uploaded documents.",
-      );
-    } finally {
-      setIsLoadingDocuments(false);
-    }
+function formatBytes(bytes: number): string {
+  if (bytes === 0) {
+    return "0 B";
   }
 
-  useEffect(() => {
-    const timeoutId = window.setTimeout(() => {
-      void refreshDocuments();
-    }, 0);
+  const units = ["B", "KB", "MB", "GB"];
+  const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+  const value = bytes / Math.pow(1024, index);
 
-    return () => window.clearTimeout(timeoutId);
+  return `${value.toFixed(index === 0 ? 0 : 1)} ${units[index]}`;
+}
+
+function formatDate(value: string | null): string {
+  if (!value) {
+    return "-";
+  }
+
+  const date = new Date(value);
+
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+
+export default function DocumentsSection() {
+  const [config, setConfig] = useState<DocumentConfiguration>(FALLBACK_CONFIG);
+
+  const [documents, setDocuments] = useState<DocumentSummary[]>([]);
+  const [isLoadingDocuments, setIsLoadingDocuments] = useState(false);
+  const [listError, setListError] = useState<string | null>(null);
+
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [docType, setDocType] = useState<string>("Other");
+  const [tags, setTags] = useState("");
+  const [documentDate, setDocumentDate] = useState("");
+  const [isUploading, setIsUploading] = useState(false);
+  const [uploadMessage, setUploadMessage] = useState<string | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+
+  const [textView, setTextView] = useState<TextView | null>(null);
+  const [isLoadingContent, setIsLoadingContent] = useState(false);
+  const [contentError, setContentError] = useState<string | null>(null);
+
+  const [chunkView, setChunkView] = useState<ChunkView | null>(null);
+  const [isLoadingChunks, setIsLoadingChunks] = useState(false);
+  const [chunkError, setChunkError] = useState<string | null>(null);
+
+  const [busyDocumentId, setBusyDocumentId] = useState<string | null>(null);
+
+  const hasTransientDocuments = documents.some((document) => isTransient(document.status));
+
+  useEffect(() => {
+    void getDocumentConfiguration()
+      .then(setConfig)
+      .catch(() => setConfig(FALLBACK_CONFIG));
   }, []);
+
+  const refreshDocuments = useCallback(async (silent = false) => {
+    if (!silent) {
+      setIsLoadingDocuments(true);
+      setListError(null);
+    }
+
+    try {
+      setDocuments(await getDocuments());
+    } catch (error) {
+      if (!silent) {
+        setListError(errorMessage(error, "Failed to load uploaded documents."));
+      }
+    } finally {
+      if (!silent) {
+        setIsLoadingDocuments(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const timeoutId = window.setTimeout(() => void refreshDocuments(), 0);
+    return () => window.clearTimeout(timeoutId);
+  }, [refreshDocuments]);
+
+  // Poll while any document is still being ingested.
+  useEffect(() => {
+    if (!hasTransientDocuments) {
+      return;
+    }
+
+    const intervalId = window.setInterval(() => void refreshDocuments(true), POLL_INTERVAL_MS);
+    return () => window.clearInterval(intervalId);
+  }, [hasTransientDocuments, refreshDocuments]);
+
+  const allowedExtensionsLabel = useMemo(
+    () => config.allowedExtensions.join(", "),
+    [config.allowedExtensions],
+  );
+
+  function validateFile(file: File): string | null {
+    const extension = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
+
+    if (!config.allowedExtensions.includes(extension)) {
+      return `Unsupported file type. Allowed file types: ${allowedExtensionsLabel}.`;
+    }
+
+    if (file.name.length > config.maxFileNameLength) {
+      return `The file name is too long. Maximum length is ${config.maxFileNameLength} characters.`;
+    }
+
+    if (file.size === 0) {
+      return "The selected file is empty. Please choose a non-empty file.";
+    }
+
+    if (file.size > config.maxFileSizeBytes) {
+      return `The selected file is too large. Maximum size is ${formatBytes(config.maxFileSizeBytes)}.`;
+    }
+
+    return null;
+  }
 
   function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
     setUploadMessage(null);
-    setErrorMessage(null);
+    setUploadError(null);
 
     const file = event.target.files?.[0] ?? null;
     setSelectedFile(file);
 
-    if (!file) {
-      return;
-    }
-
-    const extension =
-      file.name.lastIndexOf(".") >= 0
-        ? file.name.slice(file.name.lastIndexOf(".")).toLowerCase()
-        : "";
-
-    if (!ALLOWED_EXTENSIONS.includes(extension)) {
-      setErrorMessage("Unsupported file type. Allowed file types: .txt, .md, .pdf.");
-      return;
-    }
-
-    if (file.size === 0) {
-      setErrorMessage("The selected file is empty. Please choose a non-empty file.");
-      return;
-    }
-
-    if (file.size > MAX_FILE_SIZE_BYTES) {
-      setErrorMessage("The selected file is too large. Maximum size is 10 MB.");
+    if (file) {
+      setUploadError(validateFile(file));
     }
   }
 
   async function handleUpload() {
     if (!selectedFile) {
-      setErrorMessage("Select a file before uploading.");
+      setUploadError("Select a file before uploading.");
       return;
     }
 
-    if (!ALLOWED_EXTENSIONS.includes(selectedFileExtension)) {
-      setErrorMessage("Unsupported file type. Allowed file types: .txt, .md, .pdf.");
-      return;
-    }
-
-    if (selectedFile.size === 0) {
-      setErrorMessage("The selected file is empty. Please choose a non-empty file.");
-      return;
-    }
-
-    if (selectedFile.size > MAX_FILE_SIZE_BYTES) {
-      setErrorMessage("The selected file is too large. Maximum size is 10 MB.");
+    const validationError = validateFile(selectedFile);
+    if (validationError) {
+      setUploadError(validationError);
       return;
     }
 
     setIsUploading(true);
     setUploadMessage(null);
-    setErrorMessage(null);
+    setUploadError(null);
 
     try {
-      const result = await uploadDocument(selectedFile);
+      const result = await uploadDocument(selectedFile, { docType, tags, documentDate });
+
       setUploadMessage(
-        `Uploaded "${result.originalFileName}" with status ${result.status}.`,
+        result.status === "Ready"
+          ? `"${result.originalFileName}" was already uploaded; showing the existing document.`
+          : `Uploaded "${result.originalFileName}" (${result.status}). Processing continues in the background.`,
       );
+
       setSelectedFile(null);
-
-      const fileInput = document.getElementById(
-        "document-file-input",
-      ) as HTMLInputElement | null;
-
-      if (fileInput) {
-        fileInput.value = "";
+      setTags("");
+      setDocumentDate("");
+      const input = document.getElementById("document-file-input") as HTMLInputElement | null;
+      if (input) {
+        input.value = "";
       }
 
-      await refreshDocuments();
+      await refreshDocuments(true);
     } catch (error) {
-      setErrorMessage(
-        error instanceof Error ? error.message : "Failed to upload document.",
-      );
+      setUploadError(errorMessage(error, "Failed to upload document."));
     } finally {
       setIsUploading(false);
     }
   }
 
   async function handleViewText(document: DocumentSummary) {
-    setSelectedDocumentId(document.id);
-    setSelectedContent(null);
+    setTextView({ documentId: document.id, content: null });
     setIsLoadingContent(true);
-    setErrorMessage(null);
+    setContentError(null);
 
     try {
       const content = await getDocumentContent(document.id);
-      setSelectedContent(content);
+      setTextView({ documentId: document.id, content });
     } catch (error) {
-      setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : "Failed to load extracted text.",
-      );
+      setTextView(null);
+      setContentError(errorMessage(error, "Failed to load extracted text."));
     } finally {
       setIsLoadingContent(false);
     }
   }
 
   async function handleViewChunks(document: DocumentSummary) {
-    setSelectedChunkDocumentId(document.id);
-    setChunks([]);
-    setChunkMessage(null);
-    setErrorMessage(null);
+    setChunkView({ documentId: document.id, fileName: document.originalFileName, items: [], total: 0 });
     setIsLoadingChunks(true);
+    setChunkError(null);
 
     try {
-      const result = await getDocumentChunks(document.id);
-      setChunks(result);
+      const result = await getDocumentChunks(document.id, 0, CHUNK_PAGE_SIZE);
+      setChunkView({
+        documentId: document.id,
+        fileName: document.originalFileName,
+        items: result.items,
+        total: result.total,
+      });
     } catch (error) {
-      setErrorMessage(
-        error instanceof Error ? error.message : "Failed to load document chunks.",
-      );
+      setChunkView(null);
+      setChunkError(errorMessage(error, "Failed to load document chunks."));
     } finally {
       setIsLoadingChunks(false);
     }
   }
 
-  async function handleRebuildChunks(document: DocumentSummary) {
-  setSelectedChunkDocumentId(document.id);
-  setChunks([]);
-  setChunkMessage(null);
-  setErrorMessage(null);
-  setIsRebuildingChunks(true);
+  async function handleLoadMoreChunks() {
+    if (!chunkView) {
+      return;
+    }
 
-  try {
-    const rebuildResult = await rebuildDocumentChunks(document.id);
+    setIsLoadingChunks(true);
+    setChunkError(null);
 
-    setChunkMessage(
-      `Rebuilt ${rebuildResult.chunkCount} chunks using size ${rebuildResult.chunkSize} and overlap ${rebuildResult.chunkOverlap}.`,
-    );
-
-    const updatedChunks = await getDocumentChunks(document.id);
-    setChunks(updatedChunks);
-  } catch (error) {
-    setErrorMessage(
-      error instanceof Error
-        ? error.message
-        : "Failed to rebuild document chunks.",
-    );
-  } finally {
-    setIsRebuildingChunks(false);
+    try {
+      const result = await getDocumentChunks(chunkView.documentId, chunkView.items.length, CHUNK_PAGE_SIZE);
+      setChunkView({ ...chunkView, items: [...chunkView.items, ...result.items], total: result.total });
+    } catch (error) {
+      setChunkError(errorMessage(error, "Failed to load more chunks."));
+    } finally {
+      setIsLoadingChunks(false);
+    }
   }
-}
+
+  async function handleReindex(document: DocumentSummary) {
+    setBusyDocumentId(document.id);
+    setUploadError(null);
+    setListError(null);
+
+    try {
+      await reindexDocument(document.id);
+      await refreshDocuments(true);
+    } catch (error) {
+      setListError(errorMessage(error, "Failed to reindex document."));
+    } finally {
+      setBusyDocumentId(null);
+    }
+  }
 
   async function handleDelete(document: DocumentSummary) {
     const confirmed = window.confirm(
-      `Delete "${document.originalFileName}"? This removes the database rows and stored file.`,
+      `Delete "${document.originalFileName}"? This removes the database rows and the stored file.`,
     );
 
     if (!confirmed) {
       return;
     }
 
-    setDeletingDocumentId(document.id);
-    setErrorMessage(null);
+    setBusyDocumentId(document.id);
     setUploadMessage(null);
+    setListError(null);
 
     try {
       await deleteDocument(document.id);
 
-      if (selectedChunkDocumentId === document.id) {
-        setSelectedChunkDocumentId(null);
-        setChunks([]);
-        setChunkMessage(null);
+      if (textView?.documentId === document.id) {
+        setTextView(null);
       }
 
-      await refreshDocuments();
+      if (chunkView?.documentId === document.id) {
+        setChunkView(null);
+      }
+
+      await refreshDocuments(true);
     } catch (error) {
-      setErrorMessage(
-        error instanceof Error ? error.message : "Failed to delete document.",
-      );
+      setListError(errorMessage(error, "Failed to delete document."));
     } finally {
-      setDeletingDocumentId(null);
+      setBusyDocumentId(null);
     }
-  }
-
-  function formatBytes(bytes: number) {
-    if (bytes === 0) {
-      return "0 B";
-    }
-
-    const units = ["B", "KB", "MB", "GB"];
-    const index = Math.floor(Math.log(bytes) / Math.log(1024));
-    const value = bytes / Math.pow(1024, index);
-
-    return `${value.toFixed(index === 0 ? 0 : 1)} ${units[index]}`;
-  }
-
-  function formatDate(value: string | null) {
-    if (!value) {
-      return "-";
-    }
-
-    const date = new Date(value);
-
-    if (Number.isNaN(date.getTime())) {
-      return value;
-    }
-
-    return date.toLocaleString();
   }
 
   return (
@@ -293,9 +311,8 @@ export default function DocumentsSection() {
         <div>
           <h2>Document ingestion</h2>
           <p className="muted">
-            Upload .txt, .md, and text-based .pdf files for local document
-            ingestion. This section does not use AI, embeddings, vector search,
-            OCR, RAG chat, or MCP.
+            Upload files to extract text per page and build retrieval chunks. Processing runs in a
+            background worker; the list refreshes automatically until a document is ready.
           </p>
         </div>
 
@@ -315,17 +332,49 @@ export default function DocumentsSection() {
         <label className="field-label" htmlFor="document-file-input">
           Select file
         </label>
-
         <input
           id="document-file-input"
           type="file"
-          accept=".txt,.md,.pdf"
+          accept={config.allowedExtensions.join(",")}
           onChange={handleFileChange}
           disabled={isUploading}
         />
+        <p className="muted">Allowed file types: {allowedExtensionsLabel}</p>
+        <p className="muted">Maximum file size: {formatBytes(config.maxFileSizeBytes)}</p>
 
-        <p className="muted">Allowed file types: .txt, .md, .pdf</p>
-        <p className="muted">Maximum file size: 10 MB</p>
+        <div className="metadata-grid">
+          <label className="field">
+            <span className="field-label">Type</span>
+            <select value={docType} onChange={(event) => setDocType(event.target.value)} disabled={isUploading}>
+              {config.allowedDocumentTypes.map((type) => (
+                <option key={type} value={type}>
+                  {type}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="field">
+            <span className="field-label">Tags (comma separated)</span>
+            <input
+              type="text"
+              value={tags}
+              placeholder="e.g. 2025, renewal"
+              onChange={(event) => setTags(event.target.value)}
+              disabled={isUploading}
+            />
+          </label>
+
+          <label className="field">
+            <span className="field-label">Document date</span>
+            <input
+              type="date"
+              value={documentDate}
+              onChange={(event) => setDocumentDate(event.target.value)}
+              disabled={isUploading}
+            />
+          </label>
+        </div>
 
         <button
           type="button"
@@ -341,16 +390,21 @@ export default function DocumentsSection() {
             {uploadMessage}
           </p>
         )}
-
-        {errorMessage && (
+        {uploadError && (
           <p className="bad document-message" role="alert">
-            {errorMessage}
+            {uploadError}
           </p>
         )}
       </article>
 
       <article className="card">
         <h3>Uploaded documents</h3>
+
+        {listError && (
+          <p className="bad document-message" role="alert">
+            {listError}
+          </p>
+        )}
 
         {isLoadingDocuments ? (
           <p className="muted">Loading documents...</p>
@@ -361,80 +415,86 @@ export default function DocumentsSection() {
             <table className="documents-table">
               <thead>
                 <tr>
-                  <th>Original filename</th>
-                  <th>Extension</th>
+                  <th>File</th>
+                  <th>Type</th>
                   <th>Size</th>
+                  <th>Pages</th>
                   <th>Status</th>
                   <th>Uploaded</th>
                   <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {documents.map((document) => (
-                  <tr key={document.id}>
-                    <td>{document.originalFileName}</td>
-                    <td>{document.extension}</td>
-                    <td>{formatBytes(document.fileSizeBytes)}</td>
-                    <td>
-                      <span
-                        className={`status-badge status-${document.status.toLowerCase()}`}
-                      >
-                        {document.status}
-                      </span>
-                      {document.status === "Failed" && document.errorMessage && (
-                        <p className="bad compact">{document.errorMessage}</p>
-                      )}
-                    </td>
-                    <td>{formatDate(document.createdAtUtc)}</td>
-                    <td>
-                      <div className="document-actions">
-                        <button
-                          type="button"
-                          className="refresh"
-                          onClick={() => void handleViewText(document)}
-                          disabled={isLoadingContent}
-                        >
-                          {isLoadingContent && selectedDocumentId === document.id
-                            ? "Loading..."
-                            : "View text"}
-                        </button>
+                {documents.map((document) => {
+                  const transient = isTransient(document.status);
+                  const busy = busyDocumentId === document.id;
 
-                        <button
-                          type="button"
-                          className="refresh"
-                          onClick={() => void handleViewChunks(document)}
-                          disabled={isLoadingChunks}
-                        >
-                          {isLoadingChunks && selectedChunkDocumentId === document.id
-                            ? "Loading chunks..."
-                            : "View chunks"}
-                        </button>
-
-                        <button
-                          type="button"
-                          className="refresh"
-                          onClick={() => void handleRebuildChunks(document)}
-                          disabled={isRebuildingChunks || document.status !== "Processed"}
-                        >
-                          {isRebuildingChunks && selectedChunkDocumentId === document.id
-                            ? "Rebuilding..."
-                            : "Rebuild chunks"}
-                        </button>
-
-                        <button
-                          type="button"
-                          className="danger"
-                          onClick={() => void handleDelete(document)}
-                          disabled={deletingDocumentId === document.id}
-                        >
-                          {deletingDocumentId === document.id
-                            ? "Deleting..."
-                            : "Delete"}
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                  return (
+                    <tr key={document.id}>
+                      <td>
+                        <div>{document.originalFileName}</div>
+                        {document.tags.length > 0 && (
+                          <div className="tag-list">
+                            {document.tags.map((tag) => (
+                              <span key={tag} className="tag">
+                                {tag}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </td>
+                      <td>{document.docType}</td>
+                      <td>{formatBytes(document.fileSizeBytes)}</td>
+                      <td>{document.pageCount || "-"}</td>
+                      <td>
+                        <span className={`status-badge status-${document.status.toLowerCase()}`}>
+                          {document.status}
+                        </span>
+                        {document.errorMessage && document.status !== "Ready" && (
+                          <p className="bad compact">{document.errorMessage}</p>
+                        )}
+                      </td>
+                      <td>{formatDate(document.createdAtUtc)}</td>
+                      <td>
+                        <div className="document-actions">
+                          <button
+                            type="button"
+                            className="refresh"
+                            onClick={() => void handleViewText(document)}
+                            disabled={isLoadingContent && textView?.documentId === document.id}
+                          >
+                            {isLoadingContent && textView?.documentId === document.id ? "Loading..." : "View text"}
+                          </button>
+                          <button
+                            type="button"
+                            className="refresh"
+                            onClick={() => void handleViewChunks(document)}
+                            disabled={transient || (isLoadingChunks && chunkView?.documentId === document.id)}
+                          >
+                            {isLoadingChunks && chunkView?.documentId === document.id ? "Loading..." : "View chunks"}
+                          </button>
+                          <button
+                            type="button"
+                            className="refresh"
+                            onClick={() => void handleReindex(document)}
+                            disabled={transient || busy || (document.status !== "Ready" && document.status !== "Failed")}
+                            title="Re-run extraction and chunking for this document"
+                          >
+                            {busy ? "Working..." : "Reindex"}
+                          </button>
+                          <button
+                            type="button"
+                            className="danger"
+                            onClick={() => void handleDelete(document)}
+                            disabled={busy}
+                          >
+                            {busy ? "Working..." : "Delete"}
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -444,69 +504,94 @@ export default function DocumentsSection() {
       <article className="card">
         <h3>Extracted text preview</h3>
 
-        {!selectedDocumentId && (
-          <p className="muted">Select “View text” for a document.</p>
+        {contentError && (
+          <p className="bad document-message" role="alert">
+            {contentError}
+          </p>
+        )}
+
+        {!textView && !contentError && !isLoadingContent && (
+          <p className="muted">Select &ldquo;View text&rdquo; for a document.</p>
         )}
 
         {isLoadingContent && <p className="muted">Loading extracted text...</p>}
 
-        {selectedContent && !isLoadingContent && (
+        {textView?.content && !isLoadingContent && (
           <>
             <p className="muted">
-              {selectedContent.originalFileName} — {selectedContent.status}
+              {textView.content.originalFileName} &mdash; {textView.content.status}
+              {textView.content.pages.length > 0 &&
+                ` — ${textView.content.pages.length} page${textView.content.pages.length === 1 ? "" : "s"}`}
             </p>
 
-            {selectedContent.status === "Failed" ? (
+            {textView.content.status === "Failed" || textView.content.status === "Quarantined" ? (
               <p className="bad">
-                {selectedContent.errorMessage ||
-                  "Document extraction failed. No extracted text is available."}
+                {textView.content.errorMessage ?? "Extraction did not produce any text."}
               </p>
-            ) : selectedContent.extractedText ? (
-              <pre className="text-preview">{selectedContent.extractedText}</pre>
+            ) : isTransient(textView.content.status) ? (
+              <p className="muted">This document is still being processed.</p>
             ) : (
-              <p className="muted">No extracted text is available.</p>
+              textView.content.pages.map((page) => (
+                <div key={page.pageNumber} className="page-block">
+                  <p className="page-label">
+                    Page {page.pageNumber} &middot; {page.extractionMethod.toLowerCase()}
+                  </p>
+                  <pre className="text-preview">{page.text}</pre>
+                </div>
+              ))
             )}
           </>
         )}
       </article>
+
       <article className="card">
         <h3>Document chunks</h3>
 
-        {!selectedChunkDocumentId && (
-          <p className="muted">Select “View chunks” for a processed document.</p>
-        )}
-
-        {isLoadingChunks && <p className="muted">Loading document chunks...</p>}
-
-        {chunkMessage && (
-          <p className="good document-message" role="status">
-            {chunkMessage}
+        {chunkError && (
+          <p className="bad document-message" role="alert">
+            {chunkError}
           </p>
         )}
 
-        {selectedChunkDocumentId &&
-          !isLoadingChunks &&
-          chunks.length === 0 && (
-            <p className="muted">No chunks found for this document.</p>
-          )}
+        {!chunkView && !chunkError && !isLoadingChunks && (
+          <p className="muted">Select &ldquo;View chunks&rdquo; for a processed document.</p>
+        )}
 
-        {chunks.length > 0 && (
-          <div className="chunks-list">
-            {chunks.map((chunk) => (
-              <article key={chunk.id} className="chunk-card">
-                <div className="chunk-meta">
-                  <strong>Chunk {chunk.chunkIndex}</strong>
-                  <span>
-                    Characters {chunk.startCharacterIndex}-
-                    {chunk.endCharacterIndex}
-                  </span>
-                  <span>{chunk.characterCount} characters</span>
-                </div>
+        {isLoadingChunks && chunkView?.items.length === 0 && <p className="muted">Loading document chunks...</p>}
 
-                <pre className="chunk-preview">{chunk.textContent}</pre>
-              </article>
-            ))}
-          </div>
+        {chunkView && chunkView.items.length === 0 && !isLoadingChunks && (
+          <p className="muted">No chunks found for {chunkView.fileName}.</p>
+        )}
+
+        {chunkView && chunkView.items.length > 0 && (
+          <>
+            <p className="muted">
+              {chunkView.fileName} &mdash; showing {chunkView.items.length} of {chunkView.total} chunks
+            </p>
+            <div className="chunks-list">
+              {chunkView.items.map((chunk) => (
+                <article key={chunk.id} className="chunk-card">
+                  <div className="chunk-meta">
+                    <strong>Chunk {chunk.chunkIndex}</strong>
+                    <span>
+                      Pages {chunk.pageStart}
+                      {chunk.pageEnd !== chunk.pageStart ? `–${chunk.pageEnd}` : ""}
+                    </span>
+                    <span>
+                      Offsets {chunk.startOffset}–{chunk.endOffset}
+                    </span>
+                    <span>{chunk.characterCount} characters</span>
+                  </div>
+                  <pre className="chunk-preview">{chunk.textContent}</pre>
+                </article>
+              ))}
+            </div>
+            {chunkView.items.length < chunkView.total && (
+              <button type="button" className="refresh" onClick={() => void handleLoadMoreChunks()} disabled={isLoadingChunks}>
+                {isLoadingChunks ? "Loading..." : "Load more chunks"}
+              </button>
+            )}
+          </>
         )}
       </article>
     </section>

@@ -337,3 +337,71 @@ input[type="file"] {
   padding: 0.75rem;
   font-size: 0.9rem;
 }
+
+/* Phase 3.1: metadata fields, tags and page-level preview */
+
+.metadata-grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  max-width: 760px;
+}
+
+.field {
+  display: grid;
+  gap: 4px;
+}
+
+.field select,
+.field input {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.tag {
+  display: inline-block;
+  border-radius: 999px;
+  padding: 1px 8px;
+  background: var(--code-background);
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.status-extracting,
+.status-chunking,
+.status-embedding {
+  background: #fff8e6;
+  color: var(--warning);
+}
+
+.status-ready {
+  background: #eaf7ee;
+  color: var(--good);
+}
+
+.status-quarantined {
+  background: #f3f0ff;
+  color: #5b3fd9;
+}
+
+.page-block + .page-block {
+  margin-top: 12px;
+}
+
+.page-label {
+  margin: 0 0 4px;
+  font-size: 0.8rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}

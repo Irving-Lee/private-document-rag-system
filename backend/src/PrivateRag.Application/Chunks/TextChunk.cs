@@ -1,0 +1,17 @@
+namespace PrivateRag.Application.Chunks;
+
+/// <summary>
+/// A chunk produced by <see cref="ITextChunker"/>.
+/// <see cref="Start"/> and <see cref="End"/> are UTF-16 code-unit offsets into
+/// the source text and form a half-open range <c>[Start, End)</c>.
+/// <see cref="Index"/> counts only non-whitespace chunks and starts at 0.
+/// </summary>
+public sealed record TextChunk(int Index, int Start, int End, string Text)
+{
+    public int Length => End - Start;
+}
+
+public interface ITextChunker
+{
+    IReadOnlyList<TextChunk> Split(string text, ChunkingOptions options);
+}

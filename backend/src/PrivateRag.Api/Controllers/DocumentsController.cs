@@ -1,13 +1,16 @@
+namespace PrivateRag.Api.Controllers;
+
 using Microsoft.AspNetCore.Mvc;
 using PrivateRag.Application.Abstractions;
 using PrivateRag.Application.Documents;
-
-namespace PrivateRag.Api.Controllers;
 
 [ApiController]
 [Route("api/documents")]
 public sealed class DocumentsController : ControllerBase
 {
+    private const int MaxUploadBytes = 10 * 1024 * 1024;
+    private const long MultipartLimitBytes = MaxUploadBytes + (2L * 1024 * 1024);
+
     private readonly IDocumentService _documentService;
 
     public DocumentsController(IDocumentService documentService)
@@ -15,9 +18,11 @@ public sealed class DocumentsController : ControllerBase
         _documentService = documentService;
     }
 
-    [HttpPost("upload")]
+    [HttpPost]
     [Consumes("multipart/form-data")]
-    [ProducesResponseType(typeof(UploadResultDto), StatusCodes.Status201Created)]
+    [RequestFormLimits(MultipartBodyLengthLimit = MultipartLimitBytes)]
+    [ProducesResponseType(typeof(DocumentSummaryDto), StatusCodes.Status202Accepted)]
+    [ProducesResponseType(typeof(DocumentSummaryDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> Upload([FromForm] UploadDocumentRequest request, CancellationToken cancellationToken)
     {
@@ -25,26 +30,33 @@ public sealed class DocumentsController : ControllerBase
 
         if (file is null || file.Length == 0)
         {
-            return BadRequest(new { error = "A non-empty file is required." });
+            throw new DocumentValidationException("A non-empty file is required.");
         }
 
-        try
+        var options = ParseUploadOptions(request);
+        await using var stream = file.OpenReadStream();
+
+        var result = await _documentService.UploadAsync(stream, file.FileName, file.Length, options, cancellationToken);
+
+        // 200 means the identical file was already stored and was not re-ingested.
+        if (result.IsDuplicate)
         {
-            await using var stream = file.OpenReadStream();
-            var result = await _documentService.UploadAsync(stream, file.FileName, file.Length, cancellationToken);
-            return CreatedAtAction(nameof(GetById), new { id = result.Id }, result);
+            return Ok(result.Document);
         }
-        catch (DocumentValidationException exception)
-        {
-            return BadRequest(new { error = exception.Message });
-        }
+
+        return AcceptedAtAction(nameof(GetById), new { id = result.Document.Id }, result.Document);
     }
-
 
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<DocumentSummaryDto>>> GetAll(CancellationToken cancellationToken)
     {
         return Ok(await _documentService.GetAllAsync(cancellationToken));
+    }
+
+    [HttpGet("config")]
+    public ActionResult<DocumentConfigurationDto> GetConfiguration()
+    {
+        return Ok(_documentService.GetConfiguration());
     }
 
     [HttpGet("{id:guid}")]
@@ -61,6 +73,16 @@ public sealed class DocumentsController : ControllerBase
         return content is null ? NotFound() : Ok(content);
     }
 
+    [HttpPost("{id:guid}/reindex")]
+    [ProducesResponseType(typeof(DocumentSummaryDto), StatusCodes.Status202Accepted)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Reindex(Guid id, CancellationToken cancellationToken)
+    {
+        var document = await _documentService.RequestReindexAsync(id, cancellationToken);
+        return AcceptedAtAction(nameof(GetById), new { id = document.Id }, document);
+    }
+
     [HttpDelete("{id:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -68,5 +90,26 @@ public sealed class DocumentsController : ControllerBase
     {
         var deleted = await _documentService.DeleteAsync(id, cancellationToken);
         return deleted ? NoContent() : NotFound();
+    }
+
+    private static UploadDocumentOptions ParseUploadOptions(UploadDocumentRequest request)
+    {
+        DateOnly? documentDate = null;
+
+        if (!string.IsNullOrWhiteSpace(request.DocumentDate))
+        {
+            if (!DateOnly.TryParse(request.DocumentDate, out var parsed))
+            {
+                throw new DocumentValidationException("Document date must use the format yyyy-MM-dd.");
+            }
+
+            documentDate = parsed;
+        }
+
+        var tags = string.IsNullOrWhiteSpace(request.Tags)
+            ? []
+            : request.Tags.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        return new UploadDocumentOptions(request.DocType, tags, documentDate);
     }
 }

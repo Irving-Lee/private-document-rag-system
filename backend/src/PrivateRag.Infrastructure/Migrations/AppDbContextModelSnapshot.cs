@@ -17,7 +17,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261220074231_InitialSchema";
+    public override string LastMigrationId => "20261220132932_AddPgvectorEmbeddings";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -148,6 +148,11 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("integer")
                     .HasColumnName("chunk_index");
 
+                b.Property<string>("ContextHeader")
+                    .HasMaxLength(1024)
+                    .HasColumnType("character varying(1024)")
+                    .HasColumnName("context_header");
+
                 b.Property<DateTimeOffset>("CreatedAt")
                     .HasColumnType("timestamp with time zone")
                     .HasColumnName("created_at");
@@ -155,6 +160,11 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid>("DocumentId")
                     .HasColumnType("uuid")
                     .HasColumnName("document_id");
+
+                b.Property<string>("EmbeddedTextHash")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)")
+                    .HasColumnName("embedded_text_hash");
 
                 b.Property<int>("EndOffset")
                     .HasColumnType("integer")
@@ -223,6 +233,38 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("DocumentId", "PageNumber");
 
                 b.ToTable("document_pages");
+            });
+
+        modelBuilder.Entity("PrivateRag.Domain.Entities.EmbeddingModel", b =>
+            {
+                b.Property<string>("ModelId")
+                    .HasMaxLength(128)
+                    .HasColumnType("character varying(128)")
+                    .HasColumnName("model_id");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<int>("Dimensions")
+                    .HasColumnType("integer")
+                    .HasColumnName("dimensions");
+
+                b.Property<string>("Normalization")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)")
+                    .HasColumnName("normalization");
+
+                b.Property<string>("Provider")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)")
+                    .HasColumnName("provider");
+
+                b.HasKey("ModelId");
+
+                b.ToTable("embedding_models");
             });
 
         modelBuilder.Entity("PrivateRag.Domain.Entities.DocumentChunk", b =>

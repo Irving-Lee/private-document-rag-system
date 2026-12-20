@@ -21,7 +21,8 @@ public sealed class DocumentChunk
         int pageEnd,
         DateTimeOffset createdAt,
         string? sectionPath = null,
-        int? tokenCount = null)
+        int? tokenCount = null,
+        string? contextHeader = null)
     {
         if (documentId == Guid.Empty)
         {
@@ -74,6 +75,7 @@ public sealed class DocumentChunk
         PageEnd = pageEnd;
         SectionPath = sectionPath;
         TokenCount = tokenCount;
+        ContextHeader = contextHeader;
         CreatedAt = createdAt;
     }
 
@@ -100,6 +102,13 @@ public sealed class DocumentChunk
     public string? SectionPath { get; private set; }
 
     public int? TokenCount { get; private set; }
+
+    /// <summary>"Title › Section path" prepended to the text before embedding (ADR-0008, D2).
+    /// Citations show <see cref="TextContent"/> only.</summary>
+    public string? ContextHeader { get; private set; }
+
+    /// <summary>SHA-256 of the text that was embedded; lets reindexing reuse vectors for unchanged chunks.</summary>
+    public string? EmbeddedTextHash { get; private set; }
 
     public DateTimeOffset CreatedAt { get; private set; }
 }

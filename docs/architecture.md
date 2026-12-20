@@ -1,595 +1,166 @@
 # Architecture
 
-## 1. Current Architecture
+## 1. Overview
 
-The project currently uses a local development architecture for private document ingestion and retrieval preparation.
-
-The architecture consists of four main components:
-
-1. **Frontend:** Next.js TypeScript application.
-2. **Backend:** ASP.NET Core Web API.
-3. **Data Layer:** PostgreSQL database and local filesystem storage.
-
-### 1.1 Architecture Diagram
+The system is a modular monolith: one ASP.NET Core API, one Next.js UI and one PostgreSQL database, all running on the user's machine. See [ADR-0001](adr/0001-modular-monolith.md) for why microservices were rejected.
 
 ```mermaid
 flowchart LR
-    Browser["Browser"]
-    Frontend["Next.js Frontend<br/>localhost:3000"]
-    Api["ASP.NET Core Web API<br/>localhost:5000"]
-    Db[("PostgreSQL 16<br/>Docker Compose<br/>Host Port: 5433")]
-    Storage["Local File Storage<br/>storage/documents"]
-
-    Browser --> Frontend
-    Frontend --> Api
-    Api --> Db
-    Api --> Storage
+    Browser["Browser"] --> Frontend["Next.js UI<br/>localhost:3000"]
+    Frontend -->|"HTTP/JSON + multipart"| Api["ASP.NET Core API<br/>localhost:5000"]
+    Api -->|"write file + hash + row"| Storage[("storage/documents")]
+    Api -->|"EF Core"| Db[("PostgreSQL 16<br/>host port 5433")]
+    Worker["IngestionWorker<br/>(hosted service)"] -->|"dequeue"| Queue["ChannelIngestionQueue<br/>(bounded, in-memory)"]
+    Api --> Queue
+    Worker -->|"extract, chunk, update status"| Db
+    Worker -->|"read stored file"| Storage
 ```
 
-### 1.2 Component Overview
+## 2. Projects and dependencies
 
-| Component | Technology | Responsibility |
+| Project | Depends on | Contains |
 |---|---|---|
-| Frontend | Next.js, TypeScript | User interface, document management, extracted text preview, and chunk inspection |
-| Backend | ASP.NET Core Web API | API endpoints, validation, document processing, text extraction, and chunk generation |
-| Database | PostgreSQL 16 | Document metadata, extracted text, and document chunks |
-| File Storage | Local filesystem | Physical document storage |
-| Containerization | Docker Compose | Local PostgreSQL environment |
+| `PrivateRag.Domain` | – | `Document` aggregate, `DocumentPage`, `DocumentChunk`, `DocumentStatus`, `DocumentType`, `ExtractionMethod` |
+| `PrivateRag.Application` | Domain | `IDocumentService`, `IIngestionQueue`, `IDocumentProcessor`, `ITextExtractor`, `IFileStorage`, `IDocumentChunkQueryService`, DTOs, `DocumentValidator`, `TextChunker`, `PageMap`, `ChunkingOptions`, `DocumentStorageOptions`, typed exceptions |
+| `PrivateRag.Infrastructure` | Application | `AppDbContext` + configurations, `DocumentService`, `DocumentProcessor`, `ChannelIngestionQueue`, `DocumentTextExtractor`, `LocalFileStorage`, DI extension |
+| `PrivateRag.Api` | all | `DocumentsController`, `DocumentChunksController`, `HealthController`, `SystemController`, `GlobalExceptionHandler`, `IngestionWorker`, `DatabaseHealthCheck` |
 
----
+All projects share `Directory.Build.props` (net11.0, nullable enabled, warnings as errors) and `global.json` pins SDK 11.0.101.
 
-## 2. Frontend
+## 3. Document lifecycle
 
-The frontend is a Next.js application developed using TypeScript.
+`Document` is an aggregate root with a guarded state machine. Every transition goes through a method that validates the current status, so invalid transitions fail loudly instead of silently corrupting data.
 
-### 2.1 Current Responsibilities
-
-- Display the project dashboard.
-- Display backend health status.
-- Display database connectivity status.
-- Show a note about future RAG features.
-- Upload supported document files.
-- List uploaded documents.
-- Display document ingestion status.
-- Fetch extracted text on demand.
-- Display extracted text in a scrollable preview area.
-- Fetch document chunks on demand.
-- Display document chunk metadata and text previews.
-- Trigger chunk rebuilds for processed documents.
-- Display upload, extraction, chunking, and API error messages.
-- Delete uploaded documents.
-
-### 2.2 API Configuration
-
-The frontend uses the following environment variable:
-
-```text
-NEXT_PUBLIC_API_BASE_URL
-```
-
-Default local fallback:
-
-```text
-http://localhost:5000
-```
-
-Local frontend URL:
-
-```text
-http://localhost:3000
-```
-
----
-
-## 3. Backend
-
-The backend is an ASP.NET Core Web API using controller-based endpoints.
-
-### 3.1 Current Responsibilities
-
-- Health monitoring endpoint.
-- Database connectivity endpoint.
-- Document upload.
-- Document validation.
-- Document metadata persistence.
-- Document text extraction.
-- Document content retrieval.
-- Document chunk generation.
-- Document chunk inspection.
-- Document chunk rebuild.
-- Document deletion.
-
-Swagger is available in the Development environment.
-
-Local backend URL:
-
-```text
-http://localhost:5000
-```
-
-### 3.2 System Endpoints
-
-| Method | Endpoint | Purpose |
+| Status | Meaning | Transient |
 |---|---|---|
-| GET | `/health` | Backend health check |
-| GET | `/api/system/database-status` | Database connectivity status |
+| `Uploaded` | File and hash stored, waiting for the worker | yes |
+| `Extracting` | Text extraction in progress | yes |
+| `Chunking` | Splitting text into chunks | yes |
+| `Embedding` | Reserved for the embedding phase | yes |
+| `Ready` | Pages and chunks persisted | no |
+| `Failed` | Extraction or processing error; `errorMessage` set; reindex allowed | no |
+| `Quarantined` | Content that must not be processed (e.g. encrypted PDF); `quarantineReason` set | no |
 
-### 3.3 Document Endpoints
+Transitions enforced by `Document`: `Uploaded → Extracting → Chunking → Ready`, `Ready|Failed → Uploaded` (reindex), `Uploaded` resume at startup, and `→ Failed|Quarantined` from any transient status.
 
-| Method | Endpoint | Purpose |
-|---|---|---|
-| POST | `/api/documents/upload` | Upload a document |
-| GET | `/api/documents` | List uploaded documents |
-| GET | `/api/documents/{id}` | Retrieve document metadata |
-| GET | `/api/documents/{id}/content` | Retrieve extracted text |
-| DELETE | `/api/documents/{id}` | Delete a document |
-
-### 3.4 Document Chunk Endpoints
-
-| Method | Endpoint | Purpose |
-|---|---|---|
-| GET | `/api/documents/{id}/chunks` | Retrieve ordered chunks for a document |
-| POST | `/api/documents/{id}/chunks/rebuild` | Rebuild chunks for a processed document |
-
----
-
-## 4. Database
-
-The database is PostgreSQL 16 hosted through Docker Compose.
-
-### 4.1 PostgreSQL Configuration
-
-Container internal port:
-
-```text
-5432
-```
-
-Local machine host port:
-
-```text
-5433
-```
-
-Docker Compose port mapping:
-
-```text
-5433:5432
-```
-
-The backend connection string uses host port `5433`.
-
-**Important:** Do not change the PostgreSQL host port back to `5432`.
-
-### 4.2 Stored Data
-
-PostgreSQL stores:
-
-- Document metadata.
-- Original filename metadata.
-- Generated stored filename metadata.
-- Content type.
-- File extension.
-- File size.
-- Document processing status.
-- Extraction error messages, when applicable.
-- Extracted document text.
-- Document chunk text.
-- Document chunk metadata.
-
-### 4.3 Document Chunk Storage
-
-Phase 3 adds document chunk storage.
-
-Document chunks are stored in PostgreSQL and associated with their source document.
-
-Each chunk stores:
-
-- Chunk ID.
-- Document ID.
-- Chunk index.
-- Chunk text content.
-- Character count.
-- Start character index.
-- End character index.
-- Creation timestamp.
-
-Recommended database constraints:
-
-- Index on `DocumentId`.
-- Unique index on `(DocumentId, ChunkIndex)`.
-
-This allows chunks to be retrieved in source-document order and prepares the system for future embedding and retrieval phases.
-
----
-
-## 5. Local File Storage
-
-Uploaded physical documents are stored under the repository root:
-
-```text
-storage/documents
-```
-
-### 5.1 Storage Rules
-
-- The `storage/` directory is ignored by Git.
-- Physical filenames are generated safe filenames.
-- Original filenames are stored as metadata only.
-- Uploaded documents are not committed to source control.
-
-The following paths should not appear in Git status:
-
-```text
-storage/
-backend/src/PrivateRag.Api/storage/
-```
-
----
-
-## 6. Document Ingestion and Chunking Flow
-
-The current document ingestion flow is intentionally simple and synchronous.
-
-### 6.1 Ingestion Workflow
+## 4. Ingestion pipeline
 
 ```mermaid
-flowchart TD
-    A["User selects document"]
-    B["Frontend validates file"]
-    C["Upload to Backend API"]
-    D["Backend validates upload"]
-    E["Store physical file"]
-    F["Persist metadata in PostgreSQL"]
-    G["Extract document text"]
-    H["Persist extracted text"]
-    I["Generate document chunks"]
-    J["Persist chunks in PostgreSQL"]
-    K["Return upload result"]
-    L["Refresh document list"]
+sequenceDiagram
+    participant UI as Next.js UI
+    participant API as DocumentsController
+    participant Svc as DocumentService
+    participant DB as PostgreSQL
+    participant Q as ChannelIngestionQueue
+    participant W as IngestionWorker
+    participant P as DocumentProcessor
 
-    A --> B
-    B --> C
-    C --> D
-    D --> E
-    E --> F
-    F --> G
-    G --> H
-    H --> I
-    I --> J
-    J --> K
-    K --> L
+    UI->>API: POST /api/documents (multipart)
+    API->>Svc: UploadAsync(stream, fileName, length, options)
+    Svc->>Svc: validate, SHA-256, store file
+    alt hash already exists
+        Svc->>DB: load existing document
+        Svc-->>API: 200 OK (existing)
+    else new document
+        Svc->>DB: insert documents row (Uploaded)
+        Svc->>Q: enqueue id
+        Svc-->>API: 202 Accepted
+    end
+    Q->>W: dequeue id
+    W->>P: ProcessAsync(id)
+    P->>DB: Extracting, extract pages, insert document_pages
+    P->>DB: Chunking, insert document_chunks, Ready
+    UI->>API: GET /api/documents (polled every 1.5 s while transient)
 ```
 
-### 6.2 Processing Steps
+Details:
 
-1. The user selects a supported file in the frontend.
-2. The frontend validates obvious client-side constraints:
-   - File extension.
-   - Empty file.
-   - Maximum 10 MB upload size.
-3. The frontend uploads the file to the backend API.
-4. The backend validates the upload.
-5. The backend stores the physical file under `storage/documents`.
-6. The backend stores document metadata in PostgreSQL.
-7. The backend extracts text for supported document types.
-8. The backend stores extracted text in PostgreSQL.
-9. The backend generates chunks from the extracted text.
-10. The backend stores document chunks in PostgreSQL.
-11. The backend returns the upload result.
-12. The frontend refreshes the uploaded document list.
+1. **Upload validation** (`DocumentValidator`): extension allow-list from configuration, file name length (≤ 255), non-empty file, size ≤ `DocumentStorage:MaxFileSizeBytes` (10 MB). Document type must be one of `Other, Tax, Medical, Insurance, Lease, Contract, Manual`; tags are trimmed, split on commas, limited to 20 tags of 64 characters each; `documentDate` must be `yyyy-MM-dd`.
+2. **Buffering and hashing**: the stream is buffered in memory (bounded by the upload limit) so the SHA-256 hash and the file write use the same bytes.
+3. **Dedupe**: a unique index on `documents.content_hash` guarantees no duplicates even under concurrent uploads; a race loser returns the winner's row.
+4. **Storage**: files are written under a generated GUID name; the original name is metadata only. A write failure leaves no row behind.
+5. **Queue**: `ChannelIngestionQueue` is a bounded in-memory `Channel<Guid>` (1 000 items). When full, upload fails with a retryable error. Because the queue is in-memory, the worker re-queues every document left in a transient status when the API starts.
+6. **Processor**: loads the document, reads the stored file, extracts text per page (`ITextExtractor`), removes any partial pages/chunks from an earlier attempt, inserts pages, builds a `PageMap` over the concatenated text, chunks, assigns page ranges, and marks `Ready` with the page count. Domain or format errors mark the document `Failed`; encrypted PDFs mark it `Quarantined`.
+7. **Reindex**: `POST /api/documents/{id}/reindex` resets a `Ready` or `Failed` document to `Uploaded` and enqueues it again; it returns `409` while the document is transient.
 
-### 6.3 Extracted Text Retrieval
+## 5. Text extraction
 
-The document list does not include the full extracted text.
-
-Extracted text is retrieved on demand through:
-
-```http
-GET /api/documents/{id}/content
-```
-
-When the user selects **View Text**, the frontend requests the content endpoint and displays the extracted text in a scrollable preview area.
-
-This avoids transferring the full extracted document content when retrieving the document list.
-
-### 6.4 Chunk Retrieval
-
-Document chunks are retrieved on demand through:
-
-```http
-GET /api/documents/{id}/chunks
-```
-
-When the user selects **View Chunks**, the frontend requests the chunk endpoint and displays:
-
-- Chunk index.
-- Character range.
-- Character count.
-- Chunk text preview.
-
-This keeps the document list lightweight while still allowing chunk inspection.
-
-### 6.5 Chunk Rebuild
-
-Chunks can be rebuilt for a processed document through:
-
-```http
-POST /api/documents/{id}/chunks/rebuild
-```
-
-The rebuild flow:
-
-1. Validates that the document exists.
-2. Validates that the document has `Processed` status.
-3. Validates that extracted text exists.
-4. Deletes existing chunks for the document.
-5. Generates replacement chunks.
-6. Saves the new chunks in PostgreSQL.
-7. Returns a rebuild summary.
-
-The rebuild response includes:
-
-- Document ID.
-- Chunk count.
-- Chunk size.
-- Chunk overlap.
-
----
-
-## 7. Document Chunking Strategy
-
-Phase 3 uses a fixed-size character-based chunking strategy with overlap.
-
-### 7.1 Default Chunking Settings
-
-```text
-Chunk size: 1000 characters
-Chunk overlap: 200 characters
-```
-
-### 7.2 Chunking Rules
-
-- Only documents with `Processed` status are chunked.
-- Only documents with extracted text are chunked.
-- Existing chunks are deleted before rebuilding.
-- Chunks are stored in source order using `ChunkIndex`.
-- Character offsets are stored for each chunk.
-- Empty or whitespace-only chunks are ignored.
-
-### 7.3 Example
-
-For a document with extracted text longer than 2000 characters:
-
-```text
-Chunk 0: characters 0-999
-Chunk 1: characters 800-1799
-Chunk 2: characters 1600-2599
-```
-
-The overlap preserves some surrounding context between adjacent chunks and prepares the project for later semantic retrieval.
-
-### 7.4 Why Character-Based Chunking
-
-Character-based chunking is used in Phase 3 because it is:
-
-- Simple.
-- Deterministic.
-- Easy to test.
-- Independent of any AI or tokenization provider.
-- Suitable as a first retrieval-preparation step.
-
-Token-aware, heading-aware, semantic, or recursive chunking strategies are intentionally deferred to later phases.
-
----
-
-## 8. Supported Document Types
-
-The current ingestion flow supports:
-
-| Extension | Supported | Extraction Method |
+| Extension | Method | Notes |
 |---|---|---|
-| `.txt` | Yes | Text reading |
-| `.md` | Yes | Text reading |
-| `.pdf` | Yes | PdfPig |
+| `.txt`, `.md` | UTF-8 text read (BOM-aware) | Whole file is page 1 |
+| `.pdf` | Official `PdfPig` 0.1.16, one `ExtractedPage` per PDF page | Text-based PDFs only; scanned PDFs yield no text and end as `Failed` |
 
-Maximum upload size:
+Line endings are normalised to `\n` so stored offsets stay stable. Encrypted PDFs raise `PdfDocumentEncryptedException`, mapped to `EncryptedDocumentException` in the application layer. See [ADR-0007](adr/0007-pdf-library-pdfpig.md).
 
-```text
-10 MB
-```
+## 6. Chunking
 
-### 8.1 PDF Support
+`TextChunker` produces fixed-size, overlapping windows over the page-concatenated text (`Chunking:ChunkSize` = 1000, `Chunking:ChunkOverlap` = 200). Windows never split a UTF-16 surrogate pair (emoji, CJK extension characters); whitespace-only windows are skipped. Offsets are half-open `[start, end)`. `PageMap` converts each window to a page range (`page_start`..`page_end`). Strategy trade-offs are recorded in [ADR-0005](adr/0005-chunking-strategy.md).
 
-Text-based PDFs are supported through PdfPig.
+## 7. Database schema
 
-Current local package:
+| Table | Key columns | Indexes |
+|---|---|---|
+| `documents` | `id`, `original_file_name`, `stored_file_name`, `content_type`, `extension`, `file_size_bytes`, `doc_type`, `tags text[]`, `document_date`, `page_count`, `status`, `error_message`, `quarantine_reason`, `content_hash`, `created_at_utc`, `updated_at_utc`, `processed_at_utc` | PK, unique `content_hash`, GIN on `tags`, b-tree on `created_at_utc` |
+| `document_pages` | `document_id`, `page_number` (composite PK), `extracted_text`, `extraction_method`, `ocr_confidence` | PK, FK cascade |
+| `document_chunks` | `id`, `document_id`, `chunk_index`, `text_content`, `character_count`, `start_offset`, `end_offset`, `page_start`, `page_end`, `section_path`, `token_count`, `created_at` | PK, unique `(document_id, chunk_index)`, FK cascade |
 
-```text
-UglyToad.PdfPig 1.7.0-custom-5
-```
+The schema is a single `InitialSchema` migration. Deleting a document removes its pages and chunks (cascade) and then the stored file.
 
-This package was accepted following local restore and build verification.
+## 8. API surface
 
-### 8.2 PDF Limitations
+| Method | Route | Success | Errors |
+|---|---|---|---|
+| `POST` | `/api/documents` | `202` new, `200` duplicate | `400` validation, `503` queue full |
+| `GET` | `/api/documents` | `200` list | – |
+| `GET` | `/api/documents/config` | `200` | – |
+| `GET` | `/api/documents/{id}` | `200` | `404` |
+| `GET` | `/api/documents/{id}/content` | `200` pages | `404` |
+| `GET` | `/api/documents/{id}/chunks?skip=&take=` | `200` paged | `400` paging, `404` |
+| `POST` | `/api/documents/{id}/reindex` | `202` | `404`, `409` transient |
+| `DELETE` | `/api/documents/{id}` | `204` | `404` |
+| `GET` | `/health/live` | `200` if the process is up | – |
+| `GET` | `/health/ready` | `200`/`503` (database check) | – |
+| `GET` | `/health` | `200` JSON status (kept from Phase 0) | – |
+| `GET` | `/api/system/database-status` | `200` (kept from Phase 0) | – |
 
-- Scanned or image-only PDFs are not supported in the current implementation.
-- OCR is not included.
-- PDFs without extractable text can be marked as failed.
+Errors use RFC 9457 ProblemDetails with `type`, `title`, `status`, `detail` and `traceId`. Typed exceptions (`DocumentValidationException`, `DocumentNotFoundException`, `DocumentConflictException`, queue-full) are mapped in `GlobalExceptionHandler`; unexpected exceptions return `500` without leaking details.
 
----
+## 9. Configuration and secrets
 
-## 9. Current Phase Boundaries
+| Setting | Where | Default |
+|---|---|---|
+| `ConnectionStrings:DefaultConnection` | user secrets / environment | none (required) |
+| `DocumentStorage:BasePath` | `appsettings.json` | `storage/documents` |
+| `DocumentStorage:MaxFileSizeBytes` | `appsettings.json` | 10 MB |
+| `DocumentStorage:AllowedExtensions` | `appsettings.json` | `.txt`, `.md`, `.pdf` |
+| `Chunking:ChunkSize`, `Chunking:ChunkOverlap` | `appsettings.json` | 1000 / 200 |
+| `Cors:AllowedOrigins` | `appsettings.json` | `http://localhost:3000` |
+| `NEXT_PUBLIC_API_BASE_URL` | frontend `.env.local` | `http://localhost:5000` |
 
-### 9.1 Phase 0 – Project Foundation
+No secrets are stored in the repository. PostgreSQL credentials live in `.env` (git-ignored) for Docker Compose and in user secrets for the API.
 
-Phase 0 provided:
+## 10. Frontend
 
-- Project structure.
-- Next.js frontend.
-- ASP.NET Core Web API backend.
-- PostgreSQL Docker Compose setup.
-- Backend health endpoint.
-- Database status endpoint.
-- Initial dashboard.
-- Initial documentation.
+The UI (`frontend/src`) is a single dashboard page composed of `HealthSection` and `DocumentsSection`. `lib/apiClient.ts` wraps `fetch` with a base URL and a typed `ApiError` that parses ProblemDetails; `lib/api.ts` and `lib/documents.ts` expose health, configuration and document calls. `DocumentsSection` provides upload with metadata, a status table with badges, polling while documents are transient, page-based text preview, paged chunk inspection, reindex and delete, each with its own error message.
 
-### 9.2 Phase 1 – Backend Document Ingestion
+## 11. CI and quality gates
 
-Phase 1 added:
+`.github/workflows/ci.yml` runs on every push and pull request to `main`:
 
-- Backend document ingestion.
-- Upload validation.
-- Local document storage.
-- PostgreSQL metadata storage.
-- PostgreSQL extracted text storage.
-- Text extraction for `.txt`, `.md`, and text-based `.pdf`.
-- Document list endpoint.
-- Document content endpoint.
-- Document deletion endpoint.
+| Job | Steps |
+|---|---|
+| `backend` | checkout, .NET 11.0.x SDK, `dotnet build` (Release, warnings as errors), `dotnet test` (integration tests use Testcontainers PostgreSQL 16) |
+| `frontend` | checkout, Node 22 with npm cache, `npm ci`, `npm run lint`, `npm run build` |
 
-### 9.3 Phase 2 – Frontend Document Ingestion UI
+`main` is protected and requires both jobs to pass.
 
-Phase 2 completed:
+## 12. Known limitations and next steps
 
-- Frontend document ingestion UI.
-- Document uploads from browser.
-- Document list and table.
-- Document status display.
-- Extracted text preview.
-- Document deletion action.
-- Frontend error messages.
-- Phase 1 documentation completion.
-
-### 9.4 Phase 3 – Document Chunking and Retrieval Preparation
-
-Phase 3 adds:
-
-- `DocumentChunk` domain entity.
-- PostgreSQL chunk storage.
-- Fixed-size character chunking with overlap.
-- Automatic chunk generation after successful text extraction.
-- Chunk inspection API endpoint.
-- Chunk rebuild API endpoint.
-- Frontend chunk viewing.
-- Frontend chunk rebuild action.
-- Documentation for chunking and retrieval preparation.
-
-Phase 3 prepares the system for future embedding and retrieval work but does not add embeddings, vector search, or chat.
-
----
-
-## 10. Current Architecture Exclusions
-
-The current architecture intentionally excludes the following capabilities.
-
-### 10.1 AI & RAG
-
-- AI chat.
-- LLM calls.
-- Prompt orchestration.
-- RAG answer generation.
-- Embeddings.
-- Vector search.
-- Semantic search.
-- pgvector.
-- Citations.
-- Retrieval pipelines beyond chunk inspection and rebuild.
-- OCR.
-- OpenAI.
-- Ollama.
-- Anthropic.
-- LangChain.
-- Semantic Kernel.
-- MCP.
-
-### 10.2 Authentication & Security Operations
-
-- Authentication.
-- Authorization.
-- Audit logging.
-
-### 10.3 Infrastructure & Deployment
-
-- Cloud storage.
-- Azure, AWS, or GCP.
-- Background workers.
-- Message queues.
-- Redis.
-- Kubernetes.
-- Deployment pipelines.
-- Complex microservices.
-
-### 10.4 Architecture Patterns
-
-- MediatR.
-- CQRS.
-
----
-
-## 11. Local Development Notes
-
-### 11.1 Solution File
-
-Always use the following solution file:
-
-```powershell
-dotnet build backend/PrivateRag.slnx
-dotnet test backend/PrivateRag.slnx
-```
-
-**Do not use:**
-
-```text
-backend/PrivateRag.sln
-```
-
-### 11.2 PostgreSQL Port Configuration
-
-Do not change the PostgreSQL host port back to `5432`.
-
-Docker Compose must continue using:
-
-```text
-5433:5432
-```
-
-The backend connection string must continue using host port `5433`.
-
-### 11.3 Document Storage
-
-Uploaded documents must not be committed to Git.
-
-Ensure the following paths remain excluded:
-
-```text
-storage/
-backend/src/PrivateRag.Api/storage/
-```
-
----
-
-## 12. Architecture Evolution
-
-The current architecture provides the foundation for future RAG capabilities.
-
-Completed or current capabilities include:
-
-- Document ingestion.
-- Text extraction.
-- Extracted text storage.
-- Document chunking.
-- Chunk inspection.
-- Chunk rebuild.
-
-Future architectural enhancements may include:
-
-- Embedding generation for chunks.
-- PostgreSQL pgvector integration.
-- Semantic similarity search.
-- Retrieval pipelines.
-- Context-aware LLM responses.
-- Source citations.
-- AI chat interface.
-
-These future capabilities are not part of Phase 3 and should be introduced in subsequent development phases.
+| Area | Current state | Next step |
+|---|---|---|
+| Embeddings | Status value reserved; no vectors | Embedding model + `Embedding` worker stage ([ADR-0002](adr/0002-vector-store-pgvector.md), [ADR-0003](adr/0003-local-first-llm.md)) |
+| Search | No retrieval endpoints | pgvector + PostgreSQL full-text hybrid search |
+| Chunking | Fixed windows | Structure-aware chunking once retrieval quality can be measured |
+| Encryption | Plaintext on disk and in the database | Envelope encryption for files ([ADR-0006](adr/0006-encryption-at-rest.md)) |
+| Auth | Single local user, no auth | Local accounts if the app is ever exposed beyond localhost |
+| Queue durability | In-memory; restart resumes transient docs | Outbox table if several API instances are ever needed |

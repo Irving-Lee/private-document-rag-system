@@ -1,319 +1,96 @@
-# Private Document RAG System
+# Private Document RAG System (Vault)
 
-A local-first portfolio project for building private document ingestion and future retrieval-augmented generation (RAG). The current implementation supports document upload, text extraction, metadata storage, extracted text preview, document deletion, and document chunking for retrieval preparation. It does not yet include AI chat, embeddings, vector search, or RAG answer generation.
+A local-first system for ingesting private documents (leases, policies, contracts, tax letters) and preparing them for retrieval-augmented question answering. The current release covers ingestion, page-aware text extraction, chunking and inspection. Embeddings, vector search and answer generation are planned next.
 
+## Status
 
-## Current Phase
-
-Completed scope:
-
-- Phase 0 foundation
-- Phase 1 backend document ingestion
-- Phase 2 frontend document ingestion UI and Phase 1 completion
-- Phase 3 document chunking and retrieval preparation
-
-## Technology Stack
-
-- **Frontend:** Next.js, TypeScript (no complex UI library or global state management library)
-- **Backend:** ASP.NET Core Web API, .NET 11, controller-based API, Swagger in `Development`
-- **Database:** PostgreSQL 16 (via Docker Compose), EF Core 11, Npgsql EF Core provider
-- **Storage:** Local filesystem under `storage/documents`
-
-## 1. Repository Structure
-
-```text
-private-document-rag-system/
-├── frontend/
-│   └── src/
-│       ├── app/
-│       ├── components/
-│       └── lib/
-├── backend/
-│   ├── PrivateRag.slnx
-│   ├── src/
-│   │   ├── PrivateRag.Api/
-│   │   ├── PrivateRag.Application/
-│   │   ├── PrivateRag.Domain/
-│   │   └── PrivateRag.Infrastructure/
-│   └── tests/
-│       └── PrivateRag.Api.Tests/
-├── docs/
-├── scripts/
-├── docker-compose.yml
-└── README.md
-```
-
-## 2. Local URLs & PostgreSQL Configuration
-
-| Service | URL / Configuration |
-|---|---|
-| Frontend | http://localhost:3000 |
-| Backend | http://localhost:5000 |
-| Swagger | Available in Development |
-| Backend Health | http://localhost:5000/health |
-| Database Status | http://localhost:5000/api/system/database-status |
-| PostgreSQL Internal Port | 5432 |
-| PostgreSQL Host Port | 5433 |
-
-**Important:** Keep the Docker Compose PostgreSQL port mapping as `5433:5432`. Do not revert the host port to 5432.
-
-### PostgreSQL Connection String
-
-```text
-Host=localhost;Port=5433;Database=private_rag;Username=appuser;Password=apppassword
-```
-
-## 3. Document Ingestion
-
-### Supported File Types
-
-- `.txt`
-- `.md`
-- `.pdf`
-
-### Upload Configuration
-
-| Setting | Value |
-|---|---|
-| Maximum upload size | 10 MB |
-| Local storage | `storage/documents` |
-| Git tracking | Storage directory is ignored by Git |
-| Filename handling | Original filenames are stored as metadata |
-| Physical filenames | Generated safe filenames |
-| Metadata storage | PostgreSQL |
-| Extracted text storage | PostgreSQL |
-
-### PDF Extraction
-
-PDF text extraction uses PdfPig:
-
-- Package: `UglyToad.PdfPig`
-- Version: `1.7.0-custom-5`
-- Package accepted following local restore and build verification.
-- Supports text-based PDFs only.
-- Scanned or image-only PDFs are not supported.
-- OCR is not included.
-
-## 4. Backend Document Endpoints
-
-| Method | Endpoint | Description |
+| Phase | Scope | State |
 |---|---|---|
-| POST | `/api/documents/upload` | Upload a document |
-| GET | `/api/documents` | List uploaded documents |
-| GET | `/api/documents/{id}` | Get document metadata |
-| GET | `/api/documents/{id}/content` | Retrieve extracted text |
-| DELETE | `/api/documents/{id}` | Delete a document |
+| 0 | Foundation: Next.js UI, ASP.NET Core API, PostgreSQL, health checks | Done |
+| 1 | Backend ingestion: upload, storage, extraction, list, delete | Done |
+| 2 | Frontend ingestion UI | Done |
+| 3 | Chunking and retrieval preparation | Done |
+| 3.1 | Architecture hardening: lifecycle, background worker, dedupe, pages, CI, docs, ADRs | Done |
 
-## 5. Document Chunking and Retrieval Preparation
+## Stack
 
-Phase 3 introduces document chunking as a retrieval preparation step.
+| Concern | Choice |
+|---|---|
+| Frontend | Next.js 16 (App Router), React 19, TypeScript |
+| Backend | ASP.NET Core Web API on .NET 11, controller-based, ProblemDetails errors |
+| Database | PostgreSQL 16, EF Core 11, Npgsql |
+| PDF | Official `PdfPig` 0.1.16 |
+| Storage | Local filesystem (`storage/documents`, git-ignored) |
+| Build settings | `Directory.Build.props` (nullable, warnings as errors), `global.json` (SDK 11.0.101) |
 
-After a document is uploaded and its text is successfully extracted, the backend splits the extracted text into ordered chunks and stores them in PostgreSQL.
-
-### 5.1 Chunking Configuration
-
-The default chunking configuration is:
-
-```text
-Chunk size: 1000 characters
-Chunk overlap: 200 characters
-```
-
-### 5.2 Chunking Rules
-
-- Only successfully processed documents are chunked.
-- Chunks are generated from the extracted document text.
-- Each chunk is assigned a sequential `ChunkIndex`, starting from `0`.
-- Each chunk stores its character count and start and end character offsets.
-- Adjacent chunks overlap by `200` characters to preserve context.
-- Empty or whitespace-only chunks are ignored.
-- Existing chunks are deleted before rebuilding.
-
-### 5.3 Chunk Retrieval
-The backend provides an API endpoint to retrieve document chunks:
-
-```http
-GET /api/documents/{id}/chunks
-```
-Chunks are returned in ascending `ChunkIndex` order.
-
-### 5.4 Chunk Rebuild
-The backend provides an API endpoint to rebuild chunks:
-
-```http
-POST /api/documents/{id}/chunks/rebuild
-```
-
-The rebuild process:
-
-- Validates that the document exists.
-- Verifies that the document has been successfully processed.
-- Verifies that extracted text is available.
-- Deletes existing chunks.
-- Generates new chunks using the configured chunking settings.
-- Saves the newly generated chunks in PostgreSQL.
-
-
-### 5.5 Phase 3 Scope
-Phase 3 focuses on document chunking and retrieval preparation.
-
-The following capabilities are not included:
-
-- Embedding generation.
-- Vector search.
-- Semantic search.
-- LLM integration.
-- RAG answer generation.
-- AI chat.
-
-## 6. Frontend Document Ingestion UI
-
-The frontend dashboard supports:
-
-- Displaying backend health status.
-- Displaying database connectivity status.
-- Showing a note about future RAG capabilities.
-- Selecting and uploading supported documents.
-- Listing uploaded documents and their processing status.
-- Viewing extracted text in a scrollable preview.
-- Viewing document chunks.
-- Rebuilding chunks for processed documents.
-- Deleting uploaded documents.
-- Displaying upload success and error messages.
-
-**Not included:** Chat functionality, authentication, and AI features.
-
-## 7. Run Locally
-
-### 7.1 Start PostgreSQL
-
-From the repository root:
-
-```powershell
-docker compose up -d
-```
-
-### 7.2 Build the Backend
-
-```powershell
-dotnet build backend/PrivateRag.slnx
-```
-
-### 7.3 Run the Backend
-
-```powershell
-dotnet run --project backend/src/PrivateRag.Api/PrivateRag.Api.csproj
-```
-
-### 7.4 Run Backend Tests
-
-```powershell
-dotnet test backend/PrivateRag.slnx
-```
-
-### 7.5 Configure and Run the Frontend
-
-The frontend uses the following environment variable:
+## Repository layout
 
 ```text
-NEXT_PUBLIC_API_BASE_URL=http://localhost:5000
+backend/
+  PrivateRag.slnx
+  src/PrivateRag.Api             HTTP API, exception mapping, health checks, ingestion worker
+  src/PrivateRag.Application     use-case contracts, DTOs, validation, chunking, typed errors
+  src/PrivateRag.Domain          Document aggregate, pages, chunks, lifecycle rules
+  src/PrivateRag.Infrastructure  EF Core, file storage, PDF/text extraction, queue, processor
+  tests/PrivateRag.Application.Tests   chunker, page map, validator (27)
+  tests/PrivateRag.Api.Tests           health endpoints, configuration binding (5)
+  tests/PrivateRag.IntegrationTests    end-to-end against real PostgreSQL (8)
+frontend/                        Next.js UI (src/app, src/components, src/lib)
+docs/                            architecture, setup, phase notes, adr/
+.github/workflows/ci.yml         backend + frontend CI
+docker-compose.yml               local PostgreSQL
 ```
 
-If the variable is not configured, the frontend falls back to `http://localhost:5000`.
+## Quick start
 
-Run:
+Prerequisites: .NET SDK 11.0.101, Node.js 22+, Docker (for PostgreSQL).
 
-```powershell
+```bash
+cp .env.example .env          # set POSTGRES_PASSWORD
+docker compose up -d          # PostgreSQL on localhost:5433
+
+# Store the connection string outside source control
+cd backend/src/PrivateRag.Api
+dotnet user-secrets set "ConnectionStrings:DefaultConnection" \
+  "Host=localhost;Port=5433;Database=private_rag;Username=appuser;Password=<same as .env>"
+dotnet ef database update --project ../PrivateRag.Infrastructure --startup-project .
+dotnet run                    # http://localhost:5000, Swagger at /swagger
+
 cd frontend
-npm install
-npm run dev
+npm ci && npm run dev         # http://localhost:3000
 ```
 
-Open the frontend:
+Tests: `dotnet test backend/PrivateRag.slnx`. Integration tests start a disposable PostgreSQL container through Testcontainers; if Docker is unavailable, set `PRIVATERAG_TEST_CONNECTION` to an existing database instead. Full instructions are in [docs/setup.md](docs/setup.md).
 
-http://localhost:3000
+## API
 
-## 8. Build, Lint & Test
+| Method | Route | Result |
+|---|---|---|
+| `POST` | `/api/documents` | multipart `file`, `docType`, `tags`, `documentDate` → `202` accepted, `200` if the identical file already exists, `400` validation |
+| `GET` | `/api/documents` | list with status, type, tags, pages, error message |
+| `GET` | `/api/documents/config` | allowed extensions, size and name limits, document types |
+| `GET` | `/api/documents/{id}` | one document (`404` if missing) |
+| `GET` | `/api/documents/{id}/content` | per-page extracted text |
+| `GET` | `/api/documents/{id}/chunks?skip=&take=` | paged chunks with offsets and page range |
+| `POST` | `/api/documents/{id}/reindex` | `202` re-queued; `409` while the document is being processed |
+| `DELETE` | `/api/documents/{id}` | `204`, removes rows and stored file |
+| `GET` | `/health/live`, `/health/ready` | liveness (process up) and readiness (database reachable) |
 
-### Backend
+## Document lifecycle
 
-Run from the repository root:
-
-```powershell
-dotnet build backend/PrivateRag.slnx
-dotnet test backend/PrivateRag.slnx
+```text
+Uploaded → Extracting → Chunking → Ready
+          ↘ Failed  (re-extractable via reindex)
+          ↘ Quarantined (unsupported content, e.g. password-protected PDF)
 ```
 
-### Frontend
+Upload stores the file and a SHA-256 hash, then returns `202` immediately. A background worker (`IngestionWorker`, backed by an in-memory channel) extracts text page by page, persists `document_pages`, chunks the combined text and marks the document `Ready`. Interrupted documents are resumed when the API starts. The frontend polls while any document is in a transient status.
 
-Run from the `frontend` directory:
+Documents with an identical content hash are not stored twice; the upload returns `200` with the existing document.
 
-```powershell
-npm run build
-npm run lint
-```
+## Further documentation
 
-## 9. Manual Verification Checklist
-
-- [ ] Backend health endpoint responds successfully.
-- [ ] Database status endpoint reports the expected connectivity status.
-- [ ] Dashboard displays project name, backend health, database status, and future RAG note.
-- [ ] Upload `.txt`, `.md`, and valid text-based `.pdf` files.
-- [ ] View extracted document text.
-- [ ] Delete documents and verify they disappear from the document list.
-- [ ] Verify deleted files are also removed from `storage/documents`.
-- [ ] Verify clear error messages for unsupported extensions.
-- [ ] Verify clear error messages for empty files.
-- [ ] Verify chunks are automatically generated after successful text extraction.
-- [ ] Retrieve chunks using `GET /api/documents/{id}/chunks`.
-- [ ] Rebuild chunks using `POST /api/documents/{id}/chunks/rebuild`.
-- [ ] Verify chunk inspection works in the frontend.
-
-## 10. Explicitly Excluded Features
-
-The current implementation focuses exclusively on document ingestion and management.
-
-The following capabilities are intentionally excluded from the current phases.
-
-### 10.1 AI & RAG
-
-- AI chat and LLM integration.
-- Prompt orchestration.
-- RAG answer generation.
-- Embeddings and vector search.
-- Semantic search.
-- pgvector.
-- Citation generation.
-- Retrieval pipelines.
-- OCR.
-- MCP.
-- OpenAI.
-- Ollama.
-- Anthropic.
-- LangChain.
-- Semantic Kernel.
-
-### 10.2 Authentication & Operations
-
-- Authentication and authorization.
-- Audit logging.
-- Redis.
-- Kubernetes.
-- Deployment pipelines.
-- Complex microservices.
-
-### 10.3 Cloud & Architecture Patterns
-
-- Cloud storage (Azure, AWS, or GCP).
-- MediatR.
-- CQRS.
-
-## 11. Documentation
-
-Additional project documentation:
-
-- `docs/phase-0.md`
-- `docs/phase-1.md`
-- `docs/phase-3.md`
-- `docs/architecture.md`
-- `docs/setup.md`
+- [Architecture](docs/architecture.md)
+- [Local setup and troubleshooting](docs/setup.md)
+- Phase notes: [Phase 1](docs/phase-1.md), [Phase 2](docs/phase-2.md), [Phase 3](docs/phase-3.md), [Phase 3.1](docs/phase-3-1.md)
+- Architecture decision records: [modular monolith](docs/adr/0001-modular-monolith.md), [pgvector](docs/adr/0002-vector-store-pgvector.md), [local-first LLM](docs/adr/0003-local-first-llm.md), [React UI](docs/adr/0004-ui-react-nextjs.md), [chunking](docs/adr/0005-chunking-strategy.md), [encryption at rest](docs/adr/0006-encryption-at-rest.md), [PDF library](docs/adr/0007-pdf-library-pdfpig.md)

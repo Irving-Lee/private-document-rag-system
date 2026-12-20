@@ -23,6 +23,8 @@ public sealed class DocumentChunkConfiguration : IEntityTypeConfiguration<Docume
         builder.Property(chunk => chunk.PageEnd).HasColumnName("page_end").IsRequired();
         builder.Property(chunk => chunk.SectionPath).HasColumnName("section_path").HasMaxLength(512);
         builder.Property(chunk => chunk.TokenCount).HasColumnName("token_count");
+        builder.Property(chunk => chunk.ContextHeader).HasColumnName("context_header").HasMaxLength(1024);
+        builder.Property(chunk => chunk.EmbeddedTextHash).HasColumnName("embedded_text_hash").HasMaxLength(64);
         builder.Property(chunk => chunk.CreatedAt).HasColumnName("created_at").IsRequired();
 
         builder.HasIndex(chunk => new { chunk.DocumentId, chunk.ChunkIndex })

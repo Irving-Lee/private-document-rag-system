@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using PrivateRag.Api;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using PrivateRag.Infrastructure.Persistence;
 using Testcontainers.PostgreSql;
 
@@ -48,7 +49,8 @@ public sealed class ApiFixture : IAsyncLifetime
             return;
         }
 
-        _postgres = new PostgreSqlBuilder("postgres:16-alpine")
+        // pgvector/pgvector:pg16 has no alpine variant.
+        _postgres = new PostgreSqlBuilder("pgvector/pgvector:pg16")
             .Build();
 
         await _postgres.StartAsync();
@@ -58,6 +60,24 @@ public sealed class ApiFixture : IAsyncLifetime
 
     private async Task StartApiAsync(string connectionString, bool truncateExisting)
     {
+        // The vector type must exist before the API's data source opens its first connection
+        // (Npgsql reads the database's types once per data source, and pgvector's resolver is
+        // fixed then). Create it on a plain connection before the host starts, because the
+        // ingestion worker queries the database as soon as it starts. A non-superuser database
+        // user may lack permission; the migration then reports the missing extension.
+        await using (var connection = new NpgsqlConnection(connectionString))
+        {
+            await connection.OpenAsync();
+            try
+            {
+                await using var command = new NpgsqlCommand("CREATE EXTENSION IF NOT EXISTS vector;", connection);
+                await command.ExecuteNonQueryAsync();
+            }
+            catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.InsufficientPrivilege)
+            {
+            }
+        }
+
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseSetting("ConnectionStrings:DefaultConnection", connectionString);

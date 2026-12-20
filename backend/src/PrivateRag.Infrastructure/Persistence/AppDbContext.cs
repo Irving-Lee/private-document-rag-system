@@ -12,6 +12,7 @@ public sealed class AppDbContext : DbContext
     public DbSet<Document> Documents => Set<Document>();
     public DbSet<DocumentPage> DocumentPages => Set<DocumentPage>();
     public DbSet<DocumentChunk> DocumentChunks => Set<DocumentChunk>();
+    public DbSet<EmbeddingModel> EmbeddingModels => Set<EmbeddingModel>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

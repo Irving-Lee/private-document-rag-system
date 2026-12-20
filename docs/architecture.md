@@ -80,7 +80,7 @@ Details:
 3. **Dedupe**: a unique index on `documents.content_hash` guarantees no duplicates even under concurrent uploads; a race loser returns the winner's row.
 4. **Storage**: files are written under a generated GUID name; the original name is metadata only. A write failure leaves no row behind.
 5. **Queue**: `ChannelIngestionQueue` is a bounded in-memory `Channel<Guid>` (1 000 items). When full, upload fails with a retryable error. Because the queue is in-memory, the worker re-queues every document left in a transient status when the API starts.
-6. **Processor**: loads the document, reads the stored file, extracts text per page (`ITextExtractor`), removes any partial pages/chunks from an earlier attempt, inserts pages, builds a `PageMap` over the concatenated text, chunks, assigns page ranges, and marks `Ready` with the page count. Domain or format errors mark the document `Failed`; encrypted PDFs mark it `Quarantined`.
+6. **Processor**: loads the document, reads the stored file, extracts text per page (`ITextExtractor`), removes any partial pages/chunks from an earlier attempt, inserts pages, builds a `PageMap` over the concatenated text, chunks, assigns page ranges and a context header (`file name (type) › section path`, or just the section path when it already starts with the document's title heading), and marks `Ready` with the page count. Domain or format errors mark the document `Failed`; encrypted PDFs mark it `Quarantined`.
 7. **Reindex**: `POST /api/documents/{id}/reindex` resets a `Ready` or `Failed` document to `Uploaded` and enqueues it again; it returns `409` while the document is transient.
 
 ## 5. Text extraction
@@ -106,9 +106,13 @@ Offsets are half-open `[start, end)` into the page-concatenated text; `PageMap` 
 |---|---|---|
 | `documents` | `id`, `original_file_name`, `stored_file_name`, `content_type`, `extension`, `file_size_bytes`, `doc_type`, `tags text[]`, `document_date`, `page_count`, `status`, `error_message`, `quarantine_reason`, `content_hash`, `created_at_utc`, `updated_at_utc`, `processed_at_utc` | PK, unique `content_hash`, GIN on `tags`, b-tree on `created_at_utc` |
 | `document_pages` | `document_id`, `page_number` (composite PK), `extracted_text`, `extraction_method`, `ocr_confidence` | PK, FK cascade |
-| `document_chunks` | `id`, `document_id`, `chunk_index`, `text_content`, `character_count`, `start_offset`, `end_offset`, `page_start`, `page_end`, `section_path`, `token_count`, `created_at` | PK, unique `(document_id, chunk_index)`, FK cascade |
+| `document_chunks` | `id`, `document_id`, `chunk_index`, `text_content`, `character_count`, `start_offset`, `end_offset`, `page_start`, `page_end`, `section_path`, `token_count`, `context_header`, `embedded_text_hash`, `created_at` | PK, unique `(document_id, chunk_index)`, FK cascade |
+| `embedding_models` | `model_id` (PK), `provider`, `dimensions`, `normalization`, `created_at` | PK |
+| `chunk_embeddings` | `id`, `chunk_id`, `model_id`, `dimensions`, `embedding vector(1024)`, `embedded_at` | PK, unique `(chunk_id, model_id)`, FK cascade to chunks and models, HNSW `vector_cosine_ops` index (m = 16, ef_construction = 64) |
 
-The schema is a single `InitialSchema` migration. Deleting a document removes its pages and chunks (cascade) and then the stored file.
+Migrations are `InitialSchema` and `AddPgvectorEmbeddings`. Deleting a document removes its pages, chunks and embeddings (cascade) and then the stored file.
+
+pgvector: the `AddPgvectorEmbeddings` migration runs `CREATE EXTENSION IF NOT EXISTS vector` before creating the table. The API's data source registers pgvector's `vector` type (`Pgvector` package, `UseVector()`), which requires the extension to exist, so migrations run through a design-time `AppDbContext` factory on a plain connection. EF Core has no pgvector type mapping (`Pgvector.EntityFrameworkCore` targets EF Core 9), so `chunk_embeddings` is outside the EF model and accessed through `ChunkEmbeddingStore` with parameterised SQL. Embeddings are fixed at 1 024 dimensions because pgvector's HNSW index supports at most 2 000 for `vector`; Gemini requests that output size explicitly.
 
 ## 8. API surface
 
@@ -163,7 +167,7 @@ The UI (`frontend/src`) is a single dashboard page composed of `HealthSection` a
 
 | Area | Current state | Next step |
 |---|---|---|
-| Embeddings | Status value reserved; no vectors | Embedding model + `Embedding` worker stage ([ADR-0002](adr/0002-vector-store-pgvector.md), [ADR-0003](adr/0003-local-first-llm.md)) |
+| Embeddings | pgvector storage and store ready; no vectors yet, `Embedding` status reserved | `IEmbeddingModel` adapters (bge-m3 via Ollama, Gemini opt-in) + `Embedding` worker stage ([ADR-0002](adr/0002-vector-store-pgvector.md), [ADR-0003](adr/0003-local-first-llm.md), [ADR-0008](adr/0008-structure-aware-chunking-and-embeddings.md)) |
 | Search | No retrieval endpoints | pgvector + PostgreSQL full-text hybrid search |
 | Chunking | Structure-aware blocks with section paths; token counts estimated from characters | Exact token counts from the bge-m3 tokenizer; tune sizes once retrieval quality can be measured |
 | Encryption | Plaintext on disk and in the database | Envelope encryption for files ([ADR-0006](adr/0006-encryption-at-rest.md)) |

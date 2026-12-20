@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using PrivateRag.Application.Abstractions;
 using PrivateRag.Application.Chunks;
+using PrivateRag.Application.Embeddings;
 using PrivateRag.Application.Ingestion;
 using PrivateRag.Domain.Entities;
 using PrivateRag.Infrastructure.Persistence;
@@ -131,6 +132,7 @@ public sealed class DocumentProcessor : IDocumentProcessor
     {
         var pageMap = PageMap.Create(pages.Select(page => page.Text).ToList());
         var now = DateTimeOffset.UtcNow;
+        var title = ContextHeaderBuilder.BuildDocumentTitle(document.OriginalFileName, document.DocType.ToString());
 
         foreach (var chunk in _textChunker.Split(pageMap.Text, _chunkingOptions))
         {
@@ -145,7 +147,8 @@ public sealed class DocumentProcessor : IDocumentProcessor
                 pageEnd,
                 now,
                 chunk.SectionPath,
-                chunk.TokenCount);
+                chunk.TokenCount,
+                ContextHeaderBuilder.Build(title, chunk.SectionPath));
             document.Chunks.Add(entity);
             _db.DocumentChunks.Entry(entity).State = EntityState.Added;
         }

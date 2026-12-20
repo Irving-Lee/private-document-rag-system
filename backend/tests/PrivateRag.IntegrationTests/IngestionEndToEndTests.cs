@@ -10,10 +10,9 @@ using PrivateRag.Infrastructure.Persistence;
 /// <summary>
 /// Drives the real pipeline: HTTP upload -> channel -> worker -> PostgreSQL.
 /// </summary>
-public sealed class IngestionEndToEndTests : IClassFixture<ApiFixture>
+[Collection(ApiCollection.Name)]
+public sealed class IngestionEndToEndTests
 {
-    private static readonly TimeSpan IngestionTimeout = TimeSpan.FromSeconds(60);
-
     private readonly ApiFixture _fixture;
 
     public IngestionEndToEndTests(ApiFixture fixture)
@@ -33,7 +32,7 @@ public sealed class IngestionEndToEndTests : IClassFixture<ApiFixture>
         var text = "# Lease Agreement\n\n## Clause 1. Term\n\n"
             + string.Concat(Enumerable.Repeat("The quick brown fox jumps over the lazy dog. ", 90));
 
-        var response = await UploadAsync(client, "notes.txt", text, ("docType", "Lease"), ("tags", "2025, draft"));
+        var response = await TestApi.UploadAsync(client, "notes.txt", text, ("docType", "Lease"), ("tags", "2025, draft"));
 
         Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
         var created = await response.Content.ReadFromJsonAsync<JsonElement>();
@@ -41,7 +40,7 @@ public sealed class IngestionEndToEndTests : IClassFixture<ApiFixture>
         Assert.Equal("Lease", created.GetProperty("docType").GetString());
         Assert.Equal(2, created.GetProperty("tags").GetArrayLength());
 
-        var document = await WaitForStatusAsync(client, id, "Ready");
+        var document = await TestApi.WaitForStatusAsync(client, id, "Ready");
         Assert.Equal(1, document.GetProperty("pageCount").GetInt32());
         Assert.Equal(64, document.GetProperty("contentHash").GetString()!.Length);
 
@@ -83,12 +82,12 @@ public sealed class IngestionEndToEndTests : IClassFixture<ApiFixture>
         using var client = _fixture.CreateClient();
         var text = new string('a', 999) + "\U0001F600" + new string('b', 500);
 
-        var response = await UploadAsync(client, "emoji.txt", text);
+        var response = await TestApi.UploadAsync(client, "emoji.txt", text);
 
         Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
         var id = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
 
-        await WaitForStatusAsync(client, id, "Ready");
+        await TestApi.WaitForStatusAsync(client, id, "Ready");
     }
 
     [Fact]
@@ -102,8 +101,8 @@ public sealed class IngestionEndToEndTests : IClassFixture<ApiFixture>
         using var client = _fixture.CreateClient();
         var text = "Duplicate detection content " + Guid.NewGuid();
 
-        var first = await UploadAsync(client, "a.txt", text);
-        var second = await UploadAsync(client, "renamed-copy.txt", text);
+        var first = await TestApi.UploadAsync(client, "a.txt", text);
+        var second = await TestApi.UploadAsync(client, "renamed-copy.txt", text);
 
         Assert.Equal(HttpStatusCode.Accepted, first.StatusCode);
         Assert.Equal(HttpStatusCode.OK, second.StatusCode);
@@ -125,18 +124,18 @@ public sealed class IngestionEndToEndTests : IClassFixture<ApiFixture>
         var bytes = new byte[2048];
         Random.Shared.NextBytes(bytes);
 
-        var response = await UploadAsync(client, "broken.pdf", bytes);
+        var response = await TestApi.UploadAsync(client, "broken.pdf", bytes);
 
         Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
         var id = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
 
-        var document = await WaitForStatusAsync(client, id, "Failed");
+        var document = await TestApi.WaitForStatusAsync(client, id, "Failed");
         Assert.False(string.IsNullOrWhiteSpace(document.GetProperty("errorMessage").GetString()));
 
         var reindex = await client.PostAsync($"/api/documents/{id}/reindex", null);
         Assert.Equal(HttpStatusCode.Accepted, reindex.StatusCode);
 
-        await WaitForStatusAsync(client, id, "Failed");
+        await TestApi.WaitForStatusAsync(client, id, "Failed");
     }
 
     [Fact]
@@ -149,13 +148,13 @@ public sealed class IngestionEndToEndTests : IClassFixture<ApiFixture>
 
         using var client = _fixture.CreateClient();
 
-        var unsupported = await UploadAsync(client, "tool.exe", "binary");
+        var unsupported = await TestApi.UploadAsync(client, "tool.exe", "binary");
         Assert.Equal(HttpStatusCode.BadRequest, unsupported.StatusCode);
 
-        var tooLarge = await UploadAsync(client, "big.txt", new byte[10 * 1024 * 1024 + 1]);
+        var tooLarge = await TestApi.UploadAsync(client, "big.txt", new byte[10 * 1024 * 1024 + 1]);
         Assert.Equal(HttpStatusCode.BadRequest, tooLarge.StatusCode);
 
-        var longName = await UploadAsync(client, new string('L', 600) + ".txt", "content");
+        var longName = await TestApi.UploadAsync(client, new string('L', 600) + ".txt", "content");
         Assert.Equal(HttpStatusCode.BadRequest, longName.StatusCode);
     }
 
@@ -168,7 +167,7 @@ public sealed class IngestionEndToEndTests : IClassFixture<ApiFixture>
         }
 
         using var client = _fixture.CreateClient();
-        var response = await UploadAsync(client, "race.txt", "Some text " + Guid.NewGuid());
+        var response = await TestApi.UploadAsync(client, "race.txt", "Some text " + Guid.NewGuid());
         var id = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
 
         var reindex = await client.PostAsync($"/api/documents/{id}/reindex", null);
@@ -176,7 +175,7 @@ public sealed class IngestionEndToEndTests : IClassFixture<ApiFixture>
         // Either the document is still queued (409) or already ready (202).
         Assert.True(reindex.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.Accepted);
 
-        await WaitForStatusAsync(client, id, "Ready");
+        await TestApi.WaitForStatusAsync(client, id, "Ready");
     }
 
     [Fact]
@@ -188,9 +187,9 @@ public sealed class IngestionEndToEndTests : IClassFixture<ApiFixture>
         }
 
         using var client = _fixture.CreateClient();
-        var response = await UploadAsync(client, "to-delete.txt", "Delete me " + Guid.NewGuid());
+        var response = await TestApi.UploadAsync(client, "to-delete.txt", "Delete me " + Guid.NewGuid());
         var id = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
-        await WaitForStatusAsync(client, id, "Ready");
+        await TestApi.WaitForStatusAsync(client, id, "Ready");
 
         string storedFileName;
         using (var scope = _fixture.CreateScope())
@@ -233,57 +232,5 @@ public sealed class IngestionEndToEndTests : IClassFixture<ApiFixture>
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/api/documents/{id}/chunks")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsync($"/api/documents/{id}/reindex", null)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.DeleteAsync($"/api/documents/{id}")).StatusCode);
-    }
-
-    private static async Task<HttpResponseMessage> UploadAsync(
-        HttpClient client,
-        string fileName,
-        string text,
-        params (string Name, string Value)[] fields) =>
-        await UploadAsync(client, fileName, System.Text.Encoding.UTF8.GetBytes(text), fields);
-
-    private static async Task<HttpResponseMessage> UploadAsync(
-        HttpClient client,
-        string fileName,
-        byte[] content,
-        params (string Name, string Value)[] fields)
-    {
-        using var form = new MultipartFormDataContent();
-        var file = new ByteArrayContent(content);
-        file.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
-        form.Add(file, "file", fileName);
-
-        foreach (var (name, value) in fields)
-        {
-            form.Add(new StringContent(value), name);
-        }
-
-        return await client.PostAsync("/api/documents", form);
-    }
-
-    private static async Task<JsonElement> WaitForStatusAsync(HttpClient client, Guid id, string expected)
-    {
-        var deadline = DateTime.UtcNow + IngestionTimeout;
-
-        while (DateTime.UtcNow < deadline)
-        {
-            var document = await client.GetFromJsonAsync<JsonElement>($"/api/documents/{id}");
-            var status = document.GetProperty("status").GetString();
-
-            if (status == expected)
-            {
-                return document;
-            }
-
-            if (status is "Failed" or "Quarantined" && expected != status)
-            {
-                Assert.Fail($"Document {id} ended as {status} while waiting for {expected}.");
-            }
-
-            await Task.Delay(200);
-        }
-
-        Assert.Fail($"Document {id} did not reach {expected} within {IngestionTimeout}.");
-        return default;
     }
 }

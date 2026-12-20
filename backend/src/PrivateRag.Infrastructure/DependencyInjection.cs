@@ -3,13 +3,17 @@ namespace PrivateRag.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+using Pgvector.Npgsql;
 using PrivateRag.Application.Abstractions;
 using PrivateRag.Application.Chunks;
 using PrivateRag.Application.Configuration;
+using PrivateRag.Application.Embeddings;
 using PrivateRag.Application.Ingestion;
 using PrivateRag.Application.SystemStatus;
 using PrivateRag.Infrastructure.Chunking;
 using PrivateRag.Infrastructure.Documents;
+using PrivateRag.Infrastructure.Embeddings;
 using PrivateRag.Infrastructure.Ingestion;
 using PrivateRag.Infrastructure.Persistence;
 using PrivateRag.Infrastructure.Storage;
@@ -32,8 +36,17 @@ public static class DependencyInjection
                 "or the environment variable 'ConnectionStrings__DefaultConnection'.");
         }
 
-        services.AddDbContext<AppDbContext>(options => options.UseNpgsql(connectionString));
-
+        // A shared data source with pgvector's vector type registered. The extension's OID is
+        // resolved from the database on the first connection, so a missing extension surfaces
+        // as a Postgres error (42704) at that point rather than at startup.
+        services.AddSingleton(_ =>
+        {
+            var builder = new NpgsqlDataSourceBuilder(connectionString);
+            builder.UseVector();
+            return builder.Build();
+        });
+        services.AddDbContext<AppDbContext>((provider, options) =>
+            options.UseNpgsql(provider.GetRequiredService<NpgsqlDataSource>()));
 
         services.AddSingleton<IFileStorage, LocalFileStorage>();
         services.AddSingleton<ITextExtractor, DocumentTextExtractor>();
@@ -44,6 +57,7 @@ public static class DependencyInjection
         services.AddScoped<IDocumentProcessor, DocumentProcessor>();
         services.AddScoped<IDocumentService, DocumentService>();
         services.AddScoped<IDocumentChunkQueryService, DocumentChunkQueryService>();
+        services.AddSingleton<IChunkEmbeddingStore, ChunkEmbeddingStore>();
 
         return services;
     }

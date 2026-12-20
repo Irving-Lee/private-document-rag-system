@@ -25,7 +25,7 @@ Replace the fixed window with structure-first splitting, in `PrivateRag.Applicat
 
 ### D2 – Context header
 
-Each chunk gets a context header `Title › Section path`, where the title is the document's file name without extension (the document type may prefix it, e.g. "Lease Agreement – lease_2024.pdf"). The header is embedded together with the chunk text (`header + "\n\n" + text`) but is not shown in citations. The header is stored in a new `context_header` column (migration in Phase 4 step 3) so the embedded input can be reproduced.
+Each chunk gets a context header `Title › Section path`. The title is the file name without extension, followed by the document type unless it is `Other` (e.g. `lease (Lease)`); the section path comes from the chunker. When the section path already starts with the document's title heading, only the section path is used, so the title is not repeated (`lease (Lease) › Lease Agreement › Clause 3. Late fees`). The header is embedded together with the chunk text (`header + "\n\n" + text`) but is not shown in citations. It is stored in `document_chunks.context_header` so the embedded input can be reproduced.
 
 ### D3 – Embedding model
 
@@ -34,6 +34,8 @@ Default: **`bge-m3` via Ollama** (`http://localhost:11434`), 1024 dimensions, mu
 ### D4 – Storage
 
 Vectors live in a separate `chunk_embeddings` table, one row per chunk per model (`chunk_id`, `model_id`, `embedding vector`, `embedded_at`), with a unique `(chunk_id, model_id)` and an HNSW index for cosine distance. An `embedding_models` table records provider, model id and dimensions. This keeps vectors for several models side by side, so the M2 evaluation harness can compare them and a model switch does not destroy the old index.
+
+Implementation notes: the column is `vector(1024)`, because pgvector's HNSW index supports at most 2 000 dimensions; models with another size request 1 024 output dimensions (Gemini) or need a migration. `Pgvector.EntityFrameworkCore` targets EF Core 9, so `chunk_embeddings` is accessed through a small raw-SQL store on an Npgsql data source built with `Pgvector`'s `UseVector()`, and migrations run through a design-time factory on a plain connection (the vector type cannot be resolved before the extension exists).
 
 ## Consequences
 

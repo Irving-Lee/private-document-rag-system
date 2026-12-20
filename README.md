@@ -12,6 +12,7 @@ A local-first system for ingesting private documents (leases, policies, contract
 | 3 | Chunking and retrieval preparation | Done |
 | 3.1 | Architecture hardening: lifecycle, background worker, dedupe, pages, CI, docs, ADRs | Done |
 | 3.2 | Structure-aware chunking with section paths and token counts ([ADR-0008](docs/adr/0008-structure-aware-chunking-and-embeddings.md)) | Done |
+| 4 | Embeddings: pgvector storage, context headers ([ADR-0008](docs/adr/0008-structure-aware-chunking-and-embeddings.md)) | In progress |
 
 ## Stack
 
@@ -19,7 +20,7 @@ A local-first system for ingesting private documents (leases, policies, contract
 |---|---|
 | Frontend | Next.js 16 (App Router), React 19, TypeScript |
 | Backend | ASP.NET Core Web API on .NET 11, controller-based, ProblemDetails errors |
-| Database | PostgreSQL 16, EF Core 11, Npgsql |
+| Database | PostgreSQL 16 with pgvector (`pgvector/pgvector:pg16`), EF Core 11, Npgsql |
 | PDF | Official `PdfPig` 0.1.16 |
 | Storage | Local filesystem (`storage/documents`, git-ignored) |
 | Build settings | `Directory.Build.props` (nullable, warnings as errors), `global.json` (SDK 11.0.101) |
@@ -33,13 +34,13 @@ backend/
   src/PrivateRag.Application     use-case contracts, DTOs, validation, chunking, typed errors
   src/PrivateRag.Domain          Document aggregate, pages, chunks, lifecycle rules
   src/PrivateRag.Infrastructure  EF Core, file storage, PDF/text extraction, queue, processor
-  tests/PrivateRag.Application.Tests   structure parser, chunker, page map, validator (68)
+  tests/PrivateRag.Application.Tests   structure parser, chunker, context header, page map, validator (88)
   tests/PrivateRag.Api.Tests           health endpoints, configuration binding (5)
-  tests/PrivateRag.IntegrationTests    end-to-end against real PostgreSQL (8)
+  tests/PrivateRag.IntegrationTests    end-to-end and pgvector storage against real PostgreSQL (11)
 frontend/                        Next.js UI (src/app, src/components, src/lib)
 docs/                            architecture, setup, phase notes, adr/
 .github/workflows/ci.yml         backend + frontend CI
-docker-compose.yml               local PostgreSQL
+docker-compose.yml               local PostgreSQL with pgvector
 ```
 
 ## Quick start
@@ -62,6 +63,8 @@ npm ci && npm run dev         # http://localhost:3000
 ```
 
 Tests: `dotnet test backend/PrivateRag.slnx`. Integration tests start a disposable PostgreSQL container through Testcontainers; if Docker is unavailable, set `PRIVATERAG_TEST_CONNECTION` to an existing database instead. Full instructions are in [docs/setup.md](docs/setup.md).
+
+`dotnet ef` runs through a design-time factory: it uses `ConnectionStrings__DefaultConnection` when set, otherwise the user secret above. Upgrading from a `postgres:16` volume: `docker compose pull && docker compose up -d`, then `dotnet ef database update`.
 
 ## API
 

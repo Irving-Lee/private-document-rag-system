@@ -1,15 +1,15 @@
 # ADR-0002: Vector store – PostgreSQL with pgvector
 
-- Status: Proposed (decide when Phase 4 embeddings are implemented)
+- Status: Accepted (2026-12-20, start of Phase 4)
 - Date: 2026-12-20
 
 ## Context
 
 The retrieval phase needs approximate nearest-neighbour search over chunk embeddings, ideally combined with lexical filters (document type, tags, date) and full-text search in one query. Options considered: the `pgvector` extension in the existing PostgreSQL database, a SQLite vector extension, and a separate Qdrant service.
 
-## Decision (proposed)
+## Decision
 
-Use PostgreSQL with the `pgvector` extension. Chunk embeddings would live in a `document_chunks.embedding vector(n)` column (or a separate table) with an HNSW index, next to the existing `tags` GIN index and PostgreSQL full-text indexes.
+Use PostgreSQL with the `pgvector` extension. Chunk embeddings are stored in a separate `chunk_embeddings` table (one row per chunk per model, see ADR-0008) with an HNSW index for cosine distance, next to the existing `tags` GIN index and PostgreSQL full-text indexes. Docker Compose and CI use `pgvector/pgvector:pg16`.
 
 ## Consequences
 

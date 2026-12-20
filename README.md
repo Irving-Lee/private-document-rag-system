@@ -11,6 +11,7 @@ A local-first system for ingesting private documents (leases, policies, contract
 | 2 | Frontend ingestion UI | Done |
 | 3 | Chunking and retrieval preparation | Done |
 | 3.1 | Architecture hardening: lifecycle, background worker, dedupe, pages, CI, docs, ADRs | Done |
+| 3.2 | Structure-aware chunking with section paths and token counts ([ADR-0008](docs/adr/0008-structure-aware-chunking-and-embeddings.md)) | Done |
 
 ## Stack
 
@@ -32,7 +33,7 @@ backend/
   src/PrivateRag.Application     use-case contracts, DTOs, validation, chunking, typed errors
   src/PrivateRag.Domain          Document aggregate, pages, chunks, lifecycle rules
   src/PrivateRag.Infrastructure  EF Core, file storage, PDF/text extraction, queue, processor
-  tests/PrivateRag.Application.Tests   chunker, page map, validator (27)
+  tests/PrivateRag.Application.Tests   structure parser, chunker, page map, validator (68)
   tests/PrivateRag.Api.Tests           health endpoints, configuration binding (5)
   tests/PrivateRag.IntegrationTests    end-to-end against real PostgreSQL (8)
 frontend/                        Next.js UI (src/app, src/components, src/lib)
@@ -93,4 +94,4 @@ Documents with an identical content hash are not stored twice; the upload return
 - [Architecture](docs/architecture.md)
 - [Local setup and troubleshooting](docs/setup.md)
 - Phase notes: [Phase 1](docs/phase-1.md), [Phase 2](docs/phase-2.md), [Phase 3](docs/phase-3.md), [Phase 3.1](docs/phase-3-1.md)
-- Architecture decision records: [modular monolith](docs/adr/0001-modular-monolith.md), [pgvector](docs/adr/0002-vector-store-pgvector.md), [local-first LLM](docs/adr/0003-local-first-llm.md), [React UI](docs/adr/0004-ui-react-nextjs.md), [chunking](docs/adr/0005-chunking-strategy.md), [encryption at rest](docs/adr/0006-encryption-at-rest.md), [PDF library](docs/adr/0007-pdf-library-pdfpig.md)
+- Architecture decision records: [modular monolith](docs/adr/0001-modular-monolith.md), [pgvector](docs/adr/0002-vector-store-pgvector.md), [local-first LLM](docs/adr/0003-local-first-llm.md), [React UI](docs/adr/0004-ui-react-nextjs.md), [fixed-window chunking (superseded)](docs/adr/0005-chunking-strategy.md), [encryption at rest](docs/adr/0006-encryption-at-rest.md), [PDF library](docs/adr/0007-pdf-library-pdfpig.md), [structure-aware chunking and embeddings](docs/adr/0008-structure-aware-chunking-and-embeddings.md)

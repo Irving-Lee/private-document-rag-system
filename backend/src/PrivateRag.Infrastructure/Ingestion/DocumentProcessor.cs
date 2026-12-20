@@ -143,7 +143,9 @@ public sealed class DocumentProcessor : IDocumentProcessor
                 chunk.End,
                 pageStart,
                 pageEnd,
-                now);
+                now,
+                chunk.SectionPath,
+                chunk.TokenCount);
             document.Chunks.Add(entity);
             _db.DocumentChunks.Entry(entity).State = EntityState.Added;
         }

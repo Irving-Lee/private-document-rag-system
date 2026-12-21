@@ -7,6 +7,7 @@ using PrivateRag.Application.Chunks;
 using PrivateRag.Application.Configuration;
 using PrivateRag.Infrastructure;
 using PrivateRag.Infrastructure.Embeddings;
+using PrivateRag.Infrastructure.Search;
 
 public partial class Program
 {
@@ -23,6 +24,7 @@ public partial class Program
         builder.Services.AddSwaggerGen();
         builder.Services.AddInfrastructure(builder.Configuration);
         builder.Services.AddEmbedding(builder.Configuration);
+        builder.Services.AddSearch(builder.Configuration);
 
         builder.Services.Configure<DocumentStorageOptions>(
             builder.Configuration.GetSection(DocumentStorageOptions.SectionName));

@@ -10,6 +10,7 @@ using PrivateRag.Application.Embeddings;
 public sealed class FakeEmbeddingModel : IEmbeddingModel
 {
     private readonly List<IReadOnlyList<string>> _batches = [];
+    private readonly List<EmbeddingPurpose> _purposes = [];
 
     public FakeEmbeddingModel(string modelId = "fake-embed", int dimensions = 1024, string provider = "fake", string normalization = "l2")
     {
@@ -49,6 +50,18 @@ public sealed class FakeEmbeddingModel : IEmbeddingModel
         }
     }
 
+    /// <summary>The <see cref="EmbeddingPurpose"/> of every <see cref="EmbedAsync"/> call, in order.</summary>
+    public IReadOnlyList<EmbeddingPurpose> Purposes
+    {
+        get
+        {
+            lock (_purposes)
+            {
+                return _purposes.ToList();
+            }
+        }
+    }
+
     public async Task<IReadOnlyList<float[]>> EmbedAsync(
         IReadOnlyList<string> inputs,
         EmbeddingPurpose purpose,
@@ -60,6 +73,11 @@ public sealed class FakeEmbeddingModel : IEmbeddingModel
         lock (_batches)
         {
             _batches.Add(inputs.ToList());
+        }
+
+        lock (_purposes)
+        {
+            _purposes.Add(purpose);
         }
 
         if (Delay > TimeSpan.Zero)

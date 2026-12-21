@@ -119,11 +119,13 @@ Offsets are half-open `[start, end)` into the page-concatenated text; `PageMap` 
 
 Hybrid search (Phase 5, [ADR-0009](adr/0009-hybrid-search.md)) combines two candidate lists and fuses them with Reciprocal Rank Fusion:
 
-1. **Vector side**: the query is embedded with `EmbeddingPurpose.Query` and `ChunkEmbeddingStore.SearchAsync` returns the top `Search:VectorCandidates` (50) chunks by cosine distance from the HNSW index.
+1. **Vector side**: `IQueryEmbedder` embeds the query with `EmbeddingPurpose.Query`; `PostgresSearchCandidateSource` returns the top `Search:VectorCandidates` (50) chunks by cosine distance (`<=>`) from the HNSW index.
 2. **Keyword side**: `websearch_to_tsquery('english', @query)` against the generated `document_chunks.search_vector` (section path + chunk text), ranked by `ts_rank`, top `Search:KeywordCandidates` (50).
-3. **Filters** (document types, tags, date range) and `Ready` documents with vectors of the configured model apply to both sides.
+3. **Filters** (document types, tags, date range) and `Ready` documents apply to both sides; the vector side uses only vectors of the configured `Embedding:Model`.
 4. **Fusion**: `score = Σ 1 / (60 + rank)` over the lists a chunk appears in; the top `top` results carry the match mode (`vector`, `keyword`, `both`) and raw scores.
-5. When embedding is disabled or the provider fails, the response is keyword-only (`mode: "keyword"`).
+5. When embedding is disabled or the provider fails (the query embedder never throws for provider errors), the response is keyword-only (`mode: "keyword"`) with a notice.
+
+Both lists and the final chunk lookup come from `ISearchCandidateSource` (`PostgresSearchCandidateSource`, raw SQL, one round trip per step). `SearchService` (Application) does validation, fusion, mapping and snippets, so it is unit-tested without a database.
 
 ## 9. Database schema
 
@@ -179,6 +181,8 @@ Errors use RFC 9457 ProblemDetails with `type`, `title`, `status`, `detail` and 
 | `Embedding:Endpoint` | `appsettings.json` | `http://localhost:11434` (Ollama) or Google's API base |
 | `Embedding:BatchSize`, `Embedding:MaxRetries`, `Embedding:TimeoutSeconds`, `Embedding:KeepAlive` | `appsettings.json` | 32 / 3 / 120 / `10m` |
 | `Embedding:ApiKey` | user secrets / environment | none (required for Gemini) |
+| `Search:VectorCandidates`, `Search:KeywordCandidates`, `Search:RrfK` | `appsettings.json` | 50 / 50 / 60 |
+| `Search:DefaultTop`, `Search:MaxTop`, `Search:MaxQueryLength`, `Search:SnippetLength` | `appsettings.json` | 10 / 50 / 500 / 300 |
 | `NEXT_PUBLIC_API_BASE_URL` | frontend `.env.local` | `http://localhost:5000` |
 
 No secrets are stored in the repository. PostgreSQL credentials live in `.env` (git-ignored) for Docker Compose and in user secrets for the API; the Gemini key goes to user secrets too.

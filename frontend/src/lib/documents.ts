@@ -40,6 +40,9 @@ export type DocumentSummary = {
   createdAtUtc: string;
   updatedAtUtc: string | null;
   processedAtUtc: string | null;
+  chunkCount: number;
+  embeddedChunkCount: number;
+  embeddingModel: string | null;
 };
 
 export type DocumentPage = {
@@ -70,6 +73,8 @@ export type DocumentChunk = {
   sectionPath: string | null;
   tokenCount: number | null;
   createdAt: string;
+  contextHeader: string | null;
+  embeddedModels: string[];
 };
 
 export type PagedResult<T> = { items: T[]; total: number };

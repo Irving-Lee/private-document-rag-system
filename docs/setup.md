@@ -83,7 +83,7 @@ Uploaded files are written to `storage/documents` relative to the working direct
 
 ## 4. Embeddings (optional)
 
-Embedding is off by default (`Embedding:Enabled = false`), so the API starts and works without Ollama. Nothing is embedded yet until the pipeline stage lands.
+Embedding is off by default (`Embedding:Enabled = false`), so the API starts and works without Ollama. When enabled, every uploaded (or reindexed) document goes `Chunking → Embedding → Ready`; the status column shows "Embedding 12/45" while vectors are written. If the provider is down the document ends `Failed` with its chunks kept, and "Reindex" retries.
 
 **Local model, `bge-m3` via Ollama** (default, private, ~1.2 GB download):
 
@@ -125,6 +125,14 @@ export Embedding__Enabled=true
 
 Startup fails fast with a clear message when embedding is enabled but misconfigured (Gemini without `ApiKey`, unknown provider, dimensions other than 1024).
 
+Switching models later: uploads after the switch are embedded with the new model; for the existing corpus call the bulk endpoint from the same machine:
+
+```bash
+curl -X POST http://localhost:5000/api/admin/embeddings/reindex
+```
+
+It reindexes every `Ready` or `Failed` document. Vectors of the old model are kept side by side. The endpoint only accepts loopback callers; behind a reverse proxy add authentication before exposing it.
+
 ## 5. Run the frontend
 
 ```bash
@@ -145,8 +153,8 @@ dotnet test backend/PrivateRag.slnx
 |---|---|---|
 | `PrivateRag.Application.Tests` | structure parser, chunker (overlap, surrogate pairs, whitespace), context header, page map, validator, embedding entities, embedding options | nothing |
 | `PrivateRag.Api.Tests` | `/health`, `/health/live`, configuration binding | nothing |
-| `PrivateRag.Infrastructure.Tests` | Ollama and Gemini adapters (request shape, batching, retries, error mapping, key never in URLs), DI registration | nothing; the live bge-m3 test runs only with `PRIVATERAG_OLLAMA_TEST=1` and a running Ollama |
-| `PrivateRag.IntegrationTests` | upload → process → chunks, dedupe, reindex, validation, delete; pgvector schema and `ChunkEmbeddingStore` (round trip, cosine search, constraints) | Docker (Testcontainers `pgvector/pgvector:pg16`) |
+| `PrivateRag.Infrastructure.Tests` | adapters (request shape, batching, retries, error mapping, health checks, key never in URLs), embedding pipeline (reuse by text hash, batching, progress), DI registration | nothing; the live bge-m3 test runs only with `PRIVATERAG_OLLAMA_TEST=1` and a running Ollama |
+| `PrivateRag.IntegrationTests` | upload → process → chunks, dedupe, reindex, validation, delete; pgvector schema and `ChunkEmbeddingStore`; embedding pipeline with a fake model (vectors stored, reuse on reindex, provider failure → `Failed`, bulk reindex, embedding disabled) | Docker (Testcontainers `pgvector/pgvector:pg16`) |
 
 If Docker cannot run containers (some CI sandboxes, WSL without nested Docker), point the integration tests at an existing database:
 

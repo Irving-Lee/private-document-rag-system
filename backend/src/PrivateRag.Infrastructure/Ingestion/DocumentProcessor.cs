@@ -1,19 +1,22 @@
 namespace PrivateRag.Infrastructure.Ingestion;
 
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Npgsql;
 using PrivateRag.Application.Abstractions;
 using PrivateRag.Application.Chunks;
 using PrivateRag.Application.Embeddings;
 using PrivateRag.Application.Ingestion;
 using PrivateRag.Domain.Entities;
+using PrivateRag.Infrastructure.Embeddings;
 using PrivateRag.Infrastructure.Persistence;
 
 /// <summary>
-/// Extraction and chunking for one document. Safe to run twice for the same
-/// id: a non-transient document is skipped, and a re-run clears any partial
-/// pages/chunks before rebuilding them.
+/// Extraction, chunking and (when embedding is enabled) embedding for one document
+/// (work items 5.1–5.4). Safe to run twice for the same id: a non-transient document is
+/// skipped, and a re-run clears any partial pages/chunks before rebuilding them.
 /// </summary>
 public sealed class DocumentProcessor : IDocumentProcessor
 {
@@ -31,6 +34,7 @@ public sealed class DocumentProcessor : IDocumentProcessor
     private readonly ITextExtractor _textExtractor;
     private readonly ITextChunker _textChunker;
     private readonly ChunkingOptions _chunkingOptions;
+    private readonly ChunkEmbeddingPipeline? _embeddingPipeline;
     private readonly ILogger<DocumentProcessor> _logger;
 
     public DocumentProcessor(
@@ -39,6 +43,7 @@ public sealed class DocumentProcessor : IDocumentProcessor
         ITextExtractor textExtractor,
         ITextChunker textChunker,
         IOptions<ChunkingOptions> chunkingOptions,
+        IServiceProvider serviceProvider,
         ILogger<DocumentProcessor> logger)
     {
         _db = db;
@@ -47,8 +52,15 @@ public sealed class DocumentProcessor : IDocumentProcessor
         _textChunker = textChunker;
         _chunkingOptions = chunkingOptions.Value;
         _chunkingOptions.Validate();
+        // Registered only when Embedding:Enabled is true.
+        _embeddingPipeline = serviceProvider.GetService<ChunkEmbeddingPipeline>();
         _logger = logger;
     }
+
+    internal static string EmbeddingFailedMessage(EmbeddingProviderException exception, string provider) =>
+        exception.IsTransient
+            ? $"The embedding provider ({provider}) is unreachable or overloaded. The chunks were kept; reindex once it is running."
+            : $"Embedding failed: {exception.Message}";
 
     public async Task ProcessAsync(Guid documentId, CancellationToken cancellationToken = default)
     {
@@ -71,6 +83,12 @@ public sealed class DocumentProcessor : IDocumentProcessor
 
         try
         {
+            // Unchanged chunks keep their vectors on reindex, so read them before the old
+            // chunks are replaced (deleting chunks cascades to their embeddings).
+            var reusable = _embeddingPipeline is null
+                ? null
+                : await _embeddingPipeline.LoadReusableVectorsAsync(document.Id, document.Chunks.ToList(), cancellationToken);
+
             ClearDerivedData(document);
             document.StartExtraction(DateTimeOffset.UtcNow);
             await _db.SaveChangesAsync(cancellationToken);
@@ -98,23 +116,75 @@ public sealed class DocumentProcessor : IDocumentProcessor
 
             document.StartChunking(DateTimeOffset.UtcNow);
             BuildChunks(document, pages);
-            document.MarkReady(pages.Count, DateTimeOffset.UtcNow);
+
+            if (_embeddingPipeline is null)
+            {
+                document.MarkReady(pages.Count, document.Chunks.Count, embeddingModelId: null, DateTimeOffset.UtcNow);
+                await _db.SaveChangesAsync(cancellationToken);
+
+                _logger.LogInformation(
+                    "Ingested document {DocumentId}: {PageCount} pages, {ChunkCount} chunks (embedding disabled)",
+                    document.Id,
+                    document.PageCount,
+                    document.Chunks.Count);
+                return;
+            }
+
+            // Chunks need their ids in the database before vectors can reference them.
+            await _db.SaveChangesAsync(cancellationToken);
+
+            document.StartEmbedding(DateTimeOffset.UtcNow);
+            var pending = document.Chunks
+                .OrderBy(chunk => chunk.ChunkIndex)
+                .Select(chunk => new PendingChunk(
+                    chunk,
+                    reusable!.TryGetValue(chunk.EmbeddedTextHash!, out var vector) ? vector : null))
+                .ToList();
+
+            var reused = pending.Count(chunk => chunk.ReusedVector is not null);
+            document.ReportEmbeddingProgress(pending.Count, reused, DateTimeOffset.UtcNow);
+            await _db.SaveChangesAsync(cancellationToken);
+
+            await _embeddingPipeline.EmbedAsync(
+                pending,
+                async (done, total) =>
+                {
+                    document.ReportEmbeddingProgress(total, done, DateTimeOffset.UtcNow);
+                    await _db.SaveChangesAsync(cancellationToken);
+                },
+                cancellationToken);
+
+            document.MarkReady(pages.Count, document.Chunks.Count, _embeddingPipeline.ModelId, DateTimeOffset.UtcNow);
             await _db.SaveChangesAsync(cancellationToken);
 
             _logger.LogInformation(
-                "Ingested document {DocumentId}: {PageCount} pages, {ChunkCount} chunks",
+                "Ingested document {DocumentId}: {PageCount} pages, {ChunkCount} chunks, {EmbeddedCount} embedded with {ModelId} ({ReusedCount} reused)",
                 document.Id,
                 document.PageCount,
-                document.Chunks.Count);
+                document.Chunks.Count,
+                document.EmbeddedChunkCount,
+                document.EmbeddingModelId,
+                reused);
         }
         catch (EncryptedDocumentException exception)
         {
             _logger.LogWarning(exception, "Document {DocumentId} is password-protected", documentId);
             await FailAsync(document, quarantine: EncryptedMessage, cancellationToken);
         }
+        catch (EmbeddingProviderException exception)
+        {
+            // Chunks are already saved and are kept; reindexing retries embedding.
+            _logger.LogWarning(exception, "Embedding failed for document {DocumentId}", documentId);
+            await FailEmbeddingAsync(document, exception);
+        }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
+        }
+        catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.ForeignKeyViolation)
+        {
+            // The document (and with it its chunks) was deleted while vectors were written.
+            _logger.LogInformation(exception, "Document {DocumentId} was removed during ingestion", documentId);
         }
         catch (DbUpdateConcurrencyException exception)
         {
@@ -137,6 +207,7 @@ public sealed class DocumentProcessor : IDocumentProcessor
         foreach (var chunk in _textChunker.Split(pageMap.Text, _chunkingOptions))
         {
             var (pageStart, pageEnd) = pageMap.GetPageRange(chunk.Start, chunk.End);
+            var header = ContextHeaderBuilder.Build(title, chunk.SectionPath);
             var entity = new DocumentChunk(
                 document.Id,
                 chunk.Index,
@@ -148,7 +219,8 @@ public sealed class DocumentProcessor : IDocumentProcessor
                 now,
                 chunk.SectionPath,
                 chunk.TokenCount,
-                ContextHeaderBuilder.Build(title, chunk.SectionPath));
+                header);
+            entity.RecordEmbeddedTextHash(EmbeddedText.Hash(header, chunk.Text));
             document.Chunks.Add(entity);
             _db.DocumentChunks.Entry(entity).State = EntityState.Added;
         }
@@ -158,6 +230,20 @@ public sealed class DocumentProcessor : IDocumentProcessor
     {
         document.Pages.Clear();
         document.Chunks.Clear();
+    }
+
+    private async Task FailEmbeddingAsync(Document document, EmbeddingProviderException exception)
+    {
+        document.MarkFailed(EmbeddingFailedMessage(exception, _embeddingPipeline!.Provider), DateTimeOffset.UtcNow);
+
+        try
+        {
+            await _db.SaveChangesAsync(CancellationToken.None);
+        }
+        catch (DbUpdateConcurrencyException concurrencyException)
+        {
+            _logger.LogInformation(concurrencyException, "Document {DocumentId} was removed while recording an embedding failure", document.Id);
+        }
     }
 
     private async Task FailAsync(Document document, string? quarantine, CancellationToken cancellationToken)

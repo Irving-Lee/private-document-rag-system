@@ -25,6 +25,9 @@ public sealed class DocumentConfiguration : IEntityTypeConfiguration<Document>
         builder.Property(document => document.Tags).HasColumnName("tags").HasColumnType("text[]").IsRequired();
         builder.Property(document => document.DocumentDate).HasColumnName("document_date");
         builder.Property(document => document.PageCount).HasColumnName("page_count").IsRequired();
+        builder.Property(document => document.ChunkCount).HasColumnName("chunk_count").IsRequired();
+        builder.Property(document => document.EmbeddedChunkCount).HasColumnName("embedded_chunk_count").IsRequired();
+        builder.Property(document => document.EmbeddingModelId).HasColumnName("embedding_model_id").HasMaxLength(128);
         builder.Property(document => document.Status).HasColumnName("status").HasMaxLength(32).HasConversion<string>().IsRequired();
         builder.Property(document => document.ErrorMessage).HasColumnName("error_message").HasMaxLength(2000);
         builder.Property(document => document.QuarantineReason).HasColumnName("quarantine_reason").HasMaxLength(2000);

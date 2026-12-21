@@ -76,6 +76,30 @@ public abstract class HttpEmbeddingModel : IEmbeddingModel
         EmbeddingPurpose purpose,
         CancellationToken cancellationToken);
 
+    /// <summary>A cheap request that answers 2xx when the provider is up (no input text).</summary>
+    protected abstract HttpRequestMessage CreateHealthRequest();
+
+    public async Task<bool> CheckHealthAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            using var request = CreateHealthRequest();
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(Math.Min(Options.TimeoutSeconds, 10)));
+            using var response = await HttpClient.SendAsync(request, timeout.Token);
+            return response.IsSuccessStatusCode;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            // Down, slow, DNS failure or TLS error: all mean "not reachable" for the status card.
+            return false;
+        }
+    }
+
     /// <summary>Backoff before retry number <paramref name="retry"/> (0-based): 0.5 s, 1 s, 2 s … 8 s.</summary>
     internal static TimeSpan Backoff(int retry)
     {

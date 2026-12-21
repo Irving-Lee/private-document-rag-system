@@ -1,6 +1,6 @@
 # Private Document RAG System (Vault)
 
-A local-first system for ingesting private documents (leases, policies, contracts, tax letters) and preparing them for retrieval-augmented question answering. The current release covers ingestion, page-aware text extraction, chunking and inspection, pgvector embedding storage and the bge-m3 (Ollama) / Gemini embedding adapters. The embedding pipeline stage, vector search and answer generation are planned next.
+A local-first system for ingesting private documents (leases, policies, contracts, tax letters) and preparing them for retrieval-augmented question answering. The current release covers ingestion, page-aware text extraction, structure-aware chunking, inspection and the full embedding pipeline: every chunk is embedded (bge-m3 via Ollama by default, Gemini opt-in) and stored in PostgreSQL with pgvector. Vector search and answer generation are planned next.
 
 ## Status
 
@@ -12,7 +12,7 @@ A local-first system for ingesting private documents (leases, policies, contract
 | 3 | Chunking and retrieval preparation | Done |
 | 3.1 | Architecture hardening: lifecycle, background worker, dedupe, pages, CI, docs, ADRs | Done |
 | 3.2 | Structure-aware chunking with section paths and token counts ([ADR-0008](docs/adr/0008-structure-aware-chunking-and-embeddings.md)) | Done |
-| 4 | Embeddings: pgvector storage, context headers, bge-m3 via Ollama and opt-in Gemini adapters ([ADR-0008](docs/adr/0008-structure-aware-chunking-and-embeddings.md)) | In progress |
+| 4 | Embeddings: pgvector storage, context headers, bge-m3/Gemini adapters, `Embedding` pipeline stage with vector reuse, bulk re-embed ([ADR-0008](docs/adr/0008-structure-aware-chunking-and-embeddings.md)) | In progress (pipeline done; search is Phase 5) |
 
 ## Stack
 
@@ -36,11 +36,11 @@ backend/
   src/PrivateRag.Domain          Document aggregate, pages, chunks, lifecycle rules
   src/PrivateRag.Infrastructure  EF Core, file storage, PDF/text extraction, queue, processor,
                                  embedding adapters (Ollama, Gemini), ChunkEmbeddingStore
-  tests/PrivateRag.Application.Tests      structure parser, chunker, context header, page map, validator, embedding options (107)
+  tests/PrivateRag.Application.Tests      structure parser, chunker, context header, page map, validator, embedding options, lifecycle (120)
   tests/PrivateRag.Api.Tests              health endpoints, configuration binding (5)
-  tests/PrivateRag.Infrastructure.Tests   Ollama/Gemini adapters, batching, retries, registration (20)
+  tests/PrivateRag.Infrastructure.Tests   adapters, health checks, batching, retries, embedding pipeline, registration (33)
   tests/PrivateRag.TestSupport            fakes shared by the test projects (FakeEmbeddingModel)
-  tests/PrivateRag.IntegrationTests       end-to-end and pgvector storage against real PostgreSQL (11)
+  tests/PrivateRag.IntegrationTests       end-to-end, pgvector storage and embedding pipeline against real PostgreSQL (17)
 frontend/                        Next.js UI (src/app, src/components, src/lib)
 docs/                            architecture, setup, phase notes, adr/
 .github/workflows/ci.yml         backend + frontend CI
@@ -66,7 +66,7 @@ cd frontend
 npm ci && npm run dev         # http://localhost:3000
 ```
 
-Optional, for local embeddings: install [Ollama](https://ollama.com), run `ollama pull bge-m3` and set `Embedding__Enabled=true` before `dotnet run`. See [docs/setup.md](docs/setup.md#4-embeddings-optional).
+Optional, for local embeddings: install [Ollama](https://ollama.com), run `ollama pull bge-m3` and set `Embedding__Enabled=true` before `dotnet run`. Uploaded documents are then embedded after chunking; reindexing reuses vectors of unchanged chunks. See [docs/setup.md](docs/setup.md#4-embeddings-optional).
 
 Tests: `dotnet test backend/PrivateRag.slnx`. Integration tests start a disposable PostgreSQL container through Testcontainers; if Docker is unavailable, set `PRIVATERAG_TEST_CONNECTION` to an existing database instead. Full instructions are in [docs/setup.md](docs/setup.md).
 
@@ -77,21 +77,25 @@ Tests: `dotnet test backend/PrivateRag.slnx`. Integration tests start a disposab
 | Method | Route | Result |
 |---|---|---|
 | `POST` | `/api/documents` | multipart `file`, `docType`, `tags`, `documentDate` → `202` accepted, `200` if the identical file already exists, `400` validation |
-| `GET` | `/api/documents` | list with status, type, tags, pages, error message |
+| `GET` | `/api/documents` | list with status, type, tags, pages, chunk/embedded counts, embedding model, error message |
 | `GET` | `/api/documents/config` | allowed extensions, size and name limits, document types |
 | `GET` | `/api/documents/{id}` | one document (`404` if missing) |
 | `GET` | `/api/documents/{id}/content` | per-page extracted text |
-| `GET` | `/api/documents/{id}/chunks?skip=&take=` | paged chunks with offsets and page range |
+| `GET` | `/api/documents/{id}/chunks?skip=&take=` | paged chunks with offsets, page range, section path, context header, embedded models |
 | `POST` | `/api/documents/{id}/reindex` | `202` re-queued; `409` while the document is being processed |
 | `DELETE` | `/api/documents/{id}` | `204`, removes rows and stored file |
+| `GET` | `/api/system/embedding-status` | enabled, provider, model, dimensions, reachable (no secrets) |
+| `POST` | `/api/admin/embeddings/reindex` | `202` reindex all Ready/Failed documents (loopback only); `409` if embedding is disabled |
 | `GET` | `/health/live`, `/health/ready` | liveness (process up) and readiness (database reachable) |
 
 ## Document lifecycle
 
 ```text
-Uploaded → Extracting → Chunking → Ready
-          ↘ Failed  (re-extractable via reindex)
+Uploaded → Extracting → Chunking → Embedding → Ready
+          ↘ Failed  (retryable via reindex)
           ↘ Quarantined (unsupported content, e.g. password-protected PDF)
+
+The Embedding step is skipped when Embedding:Enabled is false; Ready then means "chunked".
 ```
 
 Upload stores the file and a SHA-256 hash, then returns `202` immediately. A background worker (`IngestionWorker`, backed by an in-memory channel) extracts text page by page, persists `document_pages`, chunks the combined text and marks the document `Ready`. Interrupted documents are resumed when the API starts. The frontend polls while any document is in a transient status.
@@ -102,5 +106,5 @@ Documents with an identical content hash are not stored twice; the upload return
 
 - [Architecture](docs/architecture.md)
 - [Local setup and troubleshooting](docs/setup.md)
-- Phase notes: [Phase 1](docs/phase-1.md), [Phase 2](docs/phase-2.md), [Phase 3](docs/phase-3.md), [Phase 3.1](docs/phase-3-1.md)
+- Phase notes: [Phase 1](docs/phase-1.md), [Phase 2](docs/phase-2.md), [Phase 3](docs/phase-3.md), [Phase 3.1](docs/phase-3-1.md), [Phase 4](docs/phase-4.md)
 - Architecture decision records: [modular monolith](docs/adr/0001-modular-monolith.md), [pgvector](docs/adr/0002-vector-store-pgvector.md), [local-first LLM](docs/adr/0003-local-first-llm.md), [React UI](docs/adr/0004-ui-react-nextjs.md), [fixed-window chunking (superseded)](docs/adr/0005-chunking-strategy.md), [encryption at rest](docs/adr/0006-encryption-at-rest.md), [PDF library](docs/adr/0007-pdf-library-pdfpig.md), [structure-aware chunking and embeddings](docs/adr/0008-structure-aware-chunking-and-embeddings.md)

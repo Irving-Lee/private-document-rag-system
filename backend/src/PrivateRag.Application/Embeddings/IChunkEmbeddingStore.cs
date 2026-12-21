@@ -26,6 +26,15 @@ public interface IChunkEmbeddingStore
 
     Task<IReadOnlyList<ChunkEmbedding>> GetForModelAsync(string modelId, int skip, int take, CancellationToken cancellationToken = default);
 
+    /// <summary>Every model's vector for the given chunks, for display ("embedded with").</summary>
+    Task<IReadOnlyList<ChunkEmbedding>> GetByChunkIdsAsync(IReadOnlyCollection<Guid> chunkIds, CancellationToken cancellationToken = default);
+
+    /// <summary>All stored vectors of one model for a document's chunks, for reuse on reindex.</summary>
+    Task<IReadOnlyList<ChunkEmbedding>> GetForDocumentAsync(Guid documentId, string modelId, CancellationToken cancellationToken = default);
+
+    /// <summary>Removes one model's vectors for the given chunks (used before re-embedding).</summary>
+    Task<int> DeleteForChunksAsync(IReadOnlyCollection<Guid> chunkIds, string modelId, CancellationToken cancellationToken = default);
+
     /// <summary>Approximate nearest neighbours by cosine distance (<c>&lt;=&gt;</c>).</summary>
     Task<IReadOnlyList<ChunkEmbeddingHit>> SearchAsync(
         string modelId,

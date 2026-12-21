@@ -448,8 +448,20 @@ export default function DocumentsSection() {
                       <td>{document.pageCount || "-"}</td>
                       <td>
                         <span className={`status-badge status-${document.status.toLowerCase()}`}>
-                          {document.status}
+                          {document.status === "Embedding"
+                            ? `Embedding ${document.embeddedChunkCount}/${document.chunkCount}`
+                            : document.status}
                         </span>
+                        {document.status === "Embedding" && (
+                          <p className="muted compact">
+                            {document.embeddedChunkCount} of {document.chunkCount} chunks embedded
+                          </p>
+                        )}
+                        {document.status === "Ready" && document.embeddingModel && (
+                          <p className="muted compact">
+                            {document.embeddedChunkCount}/{document.chunkCount} vectors &middot; {document.embeddingModel}
+                          </p>
+                        )}
                         {document.errorMessage && document.status !== "Ready" && (
                           <p className="bad compact">{document.errorMessage}</p>
                         )}
@@ -581,7 +593,16 @@ export default function DocumentsSection() {
                       Offsets {chunk.startOffset}–{chunk.endOffset}
                     </span>
                     <span>{chunk.characterCount} characters</span>
+                    {chunk.embeddedModels.length > 0 ? (
+                      <span className="good">Embedded &middot; {chunk.embeddedModels.join(", ")}</span>
+                    ) : (
+                      <span className="muted">Not embedded</span>
+                    )}
                   </div>
+                  {chunk.sectionPath && <p className="muted compact">Section: {chunk.sectionPath}</p>}
+                  {chunk.contextHeader && (
+                    <p className="muted compact">Embedded with header: {chunk.contextHeader}</p>
+                  )}
                   <pre className="chunk-preview">{chunk.textContent}</pre>
                 </article>
               ))}

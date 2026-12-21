@@ -16,7 +16,10 @@ public sealed record DocumentSummaryDto(
     string ContentHash,
     DateTimeOffset CreatedAtUtc,
     DateTimeOffset? UpdatedAtUtc,
-    DateTimeOffset? ProcessedAtUtc);
+    DateTimeOffset? ProcessedAtUtc,
+    int ChunkCount,
+    int EmbeddedChunkCount,
+    string? EmbeddingModel);
 
 public sealed record UploadResultDto(DocumentSummaryDto Document, bool IsDuplicate);
 
@@ -45,7 +48,9 @@ public sealed record DocumentChunkDto(
     int PageEnd,
     string? SectionPath,
     int? TokenCount,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt,
+    string? ContextHeader,
+    IReadOnlyList<string> EmbeddedModels);
 
 public sealed record PagedResultDto<T>(IReadOnlyList<T> Items, int Total);
 

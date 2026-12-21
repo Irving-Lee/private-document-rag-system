@@ -273,7 +273,10 @@ public sealed class DocumentService : IDocumentService
         document.ContentHash,
         document.CreatedAtUtc,
         document.UpdatedAtUtc,
-        document.ProcessedAtUtc);
+        document.ProcessedAtUtc,
+        document.ChunkCount,
+        document.EmbeddedChunkCount,
+        document.EmbeddingModelId);
 
     private static string ResolveContentType(string extension) => extension switch
     {

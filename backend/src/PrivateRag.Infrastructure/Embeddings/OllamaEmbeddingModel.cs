@@ -51,6 +51,9 @@ public sealed class OllamaEmbeddingModel : HttpEmbeddingModel
         return ValidateVectors(response?.Embeddings, batch.Count);
     }
 
+    protected override HttpRequestMessage CreateHealthRequest() =>
+        new(HttpMethod.Get, new Uri(Options.ResolveEndpoint() + "/api/tags"));
+
     private EmbeddingProviderException DescribeError(HttpStatusCode status, string body)
     {
         if (status == HttpStatusCode.NotFound)

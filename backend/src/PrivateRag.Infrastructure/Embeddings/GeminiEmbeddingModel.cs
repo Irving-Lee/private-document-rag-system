@@ -66,6 +66,15 @@ public sealed class GeminiEmbeddingModel : HttpEmbeddingModel
         return ValidateVectors(vectors, batch.Count);
     }
 
+    protected override HttpRequestMessage CreateHealthRequest()
+    {
+        var message = new HttpRequestMessage(
+            HttpMethod.Get,
+            new Uri($"{Options.ResolveEndpoint()}/v1beta/models/{Uri.EscapeDataString(ModelId)}"));
+        message.Headers.Add(ApiKeyHeader, Options.ApiKey);
+        return message;
+    }
+
     private EmbeddingProviderException DescribeError(HttpStatusCode status, string body)
     {
         string? detail = null;

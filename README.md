@@ -1,6 +1,6 @@
 # Private Document RAG System (Vault)
 
-A local-first system for ingesting private documents (leases, policies, contracts, tax letters) and preparing them for retrieval-augmented question answering. The current release covers ingestion, page-aware text extraction, structure-aware chunking, inspection and the full embedding pipeline: every chunk is embedded (bge-m3 via Ollama by default, Gemini opt-in) and stored in PostgreSQL with pgvector. Vector search and answer generation are planned next.
+A local-first system for ingesting private documents (leases, policies, contracts, tax letters) and answering questions over them with citations. The current release covers ingestion, page-aware text extraction, structure-aware chunking, inspection, the full embedding pipeline (bge-m3 via Ollama by default, Gemini opt-in) and is building hybrid search. Answer generation is planned next.
 
 ## Status
 
@@ -12,7 +12,8 @@ A local-first system for ingesting private documents (leases, policies, contract
 | 3 | Chunking and retrieval preparation | Done |
 | 3.1 | Architecture hardening: lifecycle, background worker, dedupe, pages, CI, docs, ADRs | Done |
 | 3.2 | Structure-aware chunking with section paths and token counts ([ADR-0008](docs/adr/0008-structure-aware-chunking-and-embeddings.md)) | Done |
-| 4 | Embeddings: pgvector storage, context headers, bge-m3/Gemini adapters, `Embedding` pipeline stage with vector reuse, bulk re-embed ([ADR-0008](docs/adr/0008-structure-aware-chunking-and-embeddings.md)) | In progress (pipeline done; search is Phase 5) |
+| 4 | Embeddings: pgvector storage, context headers, bge-m3/Gemini adapters, `Embedding` pipeline stage with vector reuse, bulk re-embed ([ADR-0008](docs/adr/0008-structure-aware-chunking-and-embeddings.md)) | Done |
+| 5 | Hybrid search: full-text index, vector + keyword candidates, Reciprocal Rank Fusion, filters ([ADR-0009](docs/adr/0009-hybrid-search.md)) | In progress |
 
 ## Stack
 
@@ -107,4 +108,4 @@ Documents with an identical content hash are not stored twice; the upload return
 - [Architecture](docs/architecture.md)
 - [Local setup and troubleshooting](docs/setup.md)
 - Phase notes: [Phase 1](docs/phase-1.md), [Phase 2](docs/phase-2.md), [Phase 3](docs/phase-3.md), [Phase 3.1](docs/phase-3-1.md), [Phase 4](docs/phase-4.md)
-- Architecture decision records: [modular monolith](docs/adr/0001-modular-monolith.md), [pgvector](docs/adr/0002-vector-store-pgvector.md), [local-first LLM](docs/adr/0003-local-first-llm.md), [React UI](docs/adr/0004-ui-react-nextjs.md), [fixed-window chunking (superseded)](docs/adr/0005-chunking-strategy.md), [encryption at rest](docs/adr/0006-encryption-at-rest.md), [PDF library](docs/adr/0007-pdf-library-pdfpig.md), [structure-aware chunking and embeddings](docs/adr/0008-structure-aware-chunking-and-embeddings.md)
+- Architecture decision records: [modular monolith](docs/adr/0001-modular-monolith.md), [pgvector](docs/adr/0002-vector-store-pgvector.md), [local-first LLM](docs/adr/0003-local-first-llm.md), [React UI](docs/adr/0004-ui-react-nextjs.md), [fixed-window chunking (superseded)](docs/adr/0005-chunking-strategy.md), [encryption at rest](docs/adr/0006-encryption-at-rest.md), [PDF library](docs/adr/0007-pdf-library-pdfpig.md), [structure-aware chunking and embeddings](docs/adr/0008-structure-aware-chunking-and-embeddings.md), [hybrid search](docs/adr/0009-hybrid-search.md)

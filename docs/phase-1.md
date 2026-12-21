@@ -8,7 +8,7 @@ Phase 1 added local document ingestion: users upload private documents, the API 
 
 | Area | Detail |
 |---|---|
-| Endpoints | Upload, list, details, extracted content, delete (routes listed in [architecture](architecture.md#9-api-surface); the upload route was simplified to `POST /api/documents` in Phase 3.1) |
+| Endpoints | Upload, list, details, extracted content, delete (routes listed in [architecture](architecture.md#10-api-surface); the upload route was simplified to `POST /api/documents` in Phase 3.1) |
 | Validation | Extension allow-list, 10 MB limit, non-empty file |
 | Storage | Local files under `storage/documents` with generated names; metadata in PostgreSQL |
 | Extraction | `.txt`, `.md` and text-based `.pdf`; scanned PDFs marked `Failed` |

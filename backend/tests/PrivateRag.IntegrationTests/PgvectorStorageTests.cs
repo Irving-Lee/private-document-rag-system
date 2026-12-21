@@ -7,7 +7,7 @@ using PrivateRag.Application.Embeddings;
 using PrivateRag.Domain.Entities;
 using PrivateRag.Infrastructure.Persistence;
 
-/// <summary>pgvector schema and the raw-SQL <see cref="IChunkEmbeddingStore"/> (Phase 4 step 3).</summary>
+/// <summary>pgvector schema and the raw-SQL <see cref="IChunkEmbeddingStore"/> (Phase 4 step 3, Phase 5 full-text index).</summary>
 [Collection(ApiCollection.Name)]
 public sealed class PgvectorStorageTests
 {
@@ -82,6 +82,50 @@ public sealed class PgvectorStorageTests
         Assert.Equal(EmbeddedText.Hash(chunk.ContextHeader, chunk.TextContent), chunk.EmbeddedTextHash);
 
         await client.DeleteAsync($"/api/documents/{id}");
+    }
+
+    [Fact]
+    public async Task FullTextSearch_GeneratedVectorIndexesSectionPathAndTextWithEnglishStemming()
+    {
+        if (!_fixture.Available)
+        {
+            return;
+        }
+
+        using var client = _fixture.CreateClient();
+        var text = "# Lease Agreement\n\n## Clause 1. Pets\n\n" + string.Concat(Enumerable.Repeat("Tenants are paying a deposit of 500 euro. ", 40))
+            + "\n\n## Clause 2. Subletting\n\n" + string.Concat(Enumerable.Repeat("The premises may not be let to anyone else. ", 40));
+        var id = await TestApi.UploadAndWaitReadyAsync(client, "ftsearch.txt", text);
+
+        try
+        {
+            using var scope = _fixture.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+            var index = await db.Database.SqlQueryRaw<string>(
+                "SELECT indexdef AS \"Value\" FROM pg_indexes WHERE indexname = 'ix_document_chunks_search_vector'").ToListAsync();
+            Assert.Contains("USING gin", Assert.Single(index));
+
+            var column = await db.Database.SqlQueryRaw<string>(
+                "SELECT format_type(atttypid, atttypmod) AS \"Value\" FROM pg_attribute " +
+                "WHERE attrelid = 'document_chunks'::regclass AND attname = 'search_vector'").SingleAsync();
+            Assert.Equal("tsvector", column);
+
+            // The column is outside the EF model, so keyword search is raw SQL (as the search service will do).
+            async Task<int> KeywordHits(string query) => await db.Database.SqlQueryRaw<int>(
+                "SELECT count(*)::int AS \"Value\" FROM document_chunks WHERE document_id = {0} AND search_vector @@ websearch_to_tsquery('english', {1})",
+                id,
+                query).SingleAsync();
+
+            Assert.InRange(await KeywordHits("deposits"), 1, 2);  // stemming: "deposit"; chunk overlap may repeat it
+            Assert.InRange(await KeywordHits("subletting"), 1, 2); // from the section path
+            Assert.InRange(await KeywordHits("\"500 euro\""), 1, 2); // phrase
+            Assert.Equal(0, await KeywordHits("parking"));
+        }
+        finally
+        {
+            await client.DeleteAsync($"/api/documents/{id}");
+        }
     }
 
     [Fact]

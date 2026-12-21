@@ -2,11 +2,18 @@ namespace PrivateRag.IntegrationTests;
 
 using System.Diagnostics;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using System.Net;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using PrivateRag.Api;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
+using PrivateRag.Application.Embeddings;
 using PrivateRag.Infrastructure.Persistence;
+using PrivateRag.TestSupport;
 using Testcontainers.PostgreSql;
 
 /// <summary>
@@ -14,6 +21,9 @@ using Testcontainers.PostgreSql;
 /// in-process with a temporary storage directory. When Docker is not
 /// available the fixture reports <see cref="Available"/> = false and the
 /// tests return early (CI always has Docker).
+/// Embedding is enabled with <see cref="Embedding"/> (a deterministic fake), so the
+/// end-to-end tests run the real Chunking -> Embedding -> Ready pipeline. Tests that
+/// need embedding disabled use <see cref="CreateApiWithoutEmbedding"/>.
 /// </summary>
 public sealed class ApiFixture : IAsyncLifetime
 {
@@ -22,6 +32,10 @@ public sealed class ApiFixture : IAsyncLifetime
 
     public bool Available { get; private set; }
 
+    public FakeEmbeddingModel Embedding { get; } = new();
+
+    public string? ConnectionString { get; private set; }
+
     public string StoragePath { get; } = Path.Combine(Path.GetTempPath(), "privaterag-it-" + Guid.NewGuid().ToString("N"));
 
     public HttpClient CreateClient() =>
@@ -29,6 +43,17 @@ public sealed class ApiFixture : IAsyncLifetime
 
     public IServiceScope CreateScope() =>
         (_factory ?? throw new InvalidOperationException("Fixture not initialized.")).Services.CreateScope();
+
+    /// <summary>An API host on the same database with Embedding:Enabled=false (default). Dispose it after use.</summary>
+    public WebApplicationFactory<Program> CreateApiWithoutEmbedding() =>
+        new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("ConnectionStrings:DefaultConnection", ConnectionString);
+            builder.UseSetting("DocumentStorage:BasePath", Path.Combine(Path.GetTempPath(), "privaterag-it-noembed-" + Guid.NewGuid().ToString("N")));
+            builder.UseSetting("Urls", "http://localhost:0");
+            builder.UseSetting("Embedding:Enabled", "false");
+            builder.ConfigureServices(services => services.AddSingleton<IStartupFilter, LoopbackRemoteIpFilter>());
+        });
 
     public async Task InitializeAsync()
     {
@@ -83,7 +108,20 @@ public sealed class ApiFixture : IAsyncLifetime
             builder.UseSetting("ConnectionStrings:DefaultConnection", connectionString);
             builder.UseSetting("DocumentStorage:BasePath", StoragePath);
             builder.UseSetting("Urls", "http://localhost:0");
+            builder.UseSetting("Embedding:Enabled", "true");
+            builder.UseSetting("Embedding:Provider", "ollama");
+            builder.UseSetting("Embedding:Model", Embedding.ModelId);
+            // TestServer has no socket, so the admin loopback check needs a remote address.
+            builder.ConfigureServices(services => services.AddSingleton<IStartupFilter, LoopbackRemoteIpFilter>());
+            builder.ConfigureTestServices(services =>
+            {
+                // No Ollama in CI: the pipeline talks to the deterministic fake instead.
+                services.RemoveAll<IEmbeddingModel>();
+                services.AddSingleton<IEmbeddingModel>(Embedding);
+            });
         });
+
+        ConnectionString = connectionString;
 
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -137,4 +175,18 @@ public sealed class ApiFixture : IAsyncLifetime
             return false;
         }
     }
+}
+
+/// <summary>TestServer reports no remote address; pretend every in-process request comes from localhost.</summary>
+internal sealed class LoopbackRemoteIpFilter : IStartupFilter
+{
+    public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+    {
+        app.Use((context, nextMiddleware) =>
+        {
+            context.Connection.RemoteIpAddress = IPAddress.Loopback;
+            return nextMiddleware();
+        });
+        next(app);
+    };
 }

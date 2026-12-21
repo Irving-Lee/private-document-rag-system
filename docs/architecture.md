@@ -21,8 +21,8 @@ flowchart LR
 | Project | Depends on | Contains |
 |---|---|---|
 | `PrivateRag.Domain` | – | `Document` aggregate, `DocumentPage`, `DocumentChunk`, `DocumentStatus`, `DocumentType`, `ExtractionMethod` |
-| `PrivateRag.Application` | Domain | `IDocumentService`, `IIngestionQueue`, `IDocumentProcessor`, `ITextExtractor`, `IFileStorage`, `IDocumentChunkQueryService`, DTOs, `DocumentValidator`, `StructureParser`, `TextChunker`, `PageMap`, `ChunkingOptions`, `ContextHeaderBuilder`, `IEmbeddingModel`, `EmbeddingOptions`, `EmbeddingProviderException`, `IChunkEmbeddingStore`, `DocumentStorageOptions`, typed exceptions |
-| `PrivateRag.Infrastructure` | Application | `AppDbContext` + configurations, `DocumentService`, `DocumentProcessor`, `ChannelIngestionQueue`, `DocumentTextExtractor`, `LocalFileStorage`, `HttpEmbeddingModel` base with `OllamaEmbeddingModel` and `GeminiEmbeddingModel`, `ChunkEmbeddingStore`, DI extensions |
+| `PrivateRag.Application` | Domain | `IDocumentService`, `IIngestionQueue`, `IDocumentProcessor`, `ITextExtractor`, `IFileStorage`, `IDocumentChunkQueryService`, DTOs, `DocumentValidator`, `StructureParser`, `TextChunker`, `PageMap`, `ChunkingOptions`, `ContextHeaderBuilder`, `EmbeddedText`, `IEmbeddingModel`, `EmbeddingOptions`, `EmbeddingProviderException`, `IChunkEmbeddingStore`, `IEmbeddingModelRegistry`, `IEmbeddingStatusService`, `IEmbeddingReembedService`, `DocumentStorageOptions`, typed exceptions |
+| `PrivateRag.Infrastructure` | Application | `AppDbContext` + configurations, `DocumentService`, `DocumentProcessor`, `ChannelIngestionQueue`, `DocumentTextExtractor`, `LocalFileStorage`, `HttpEmbeddingModel` base with `OllamaEmbeddingModel` and `GeminiEmbeddingModel`, `ChunkEmbeddingPipeline`, `EmbeddingModelRegistry`, `EmbeddingStatusService`, `EmbeddingReembedService`, `ChunkEmbeddingStore`, DI extensions |
 | `PrivateRag.Api` | all | `DocumentsController`, `DocumentChunksController`, `HealthController`, `SystemController`, `GlobalExceptionHandler`, `IngestionWorker`, `DatabaseHealthCheck` |
 
 All projects share `Directory.Build.props` (net11.0, nullable enabled, warnings as errors) and `global.json` pins SDK 11.0.101.
@@ -36,12 +36,12 @@ All projects share `Directory.Build.props` (net11.0, nullable enabled, warnings 
 | `Uploaded` | File and hash stored, waiting for the worker | yes |
 | `Extracting` | Text extraction in progress | yes |
 | `Chunking` | Splitting text into chunks | yes |
-| `Embedding` | Reserved for the embedding pipeline stage (step 5) | yes |
-| `Ready` | Pages and chunks persisted | no |
+| `Embedding` | Chunks are being embedded; `chunkCount` / `embeddedChunkCount` show progress | yes |
+| `Ready` | Pages, chunks and (if embedding is enabled) one vector per chunk persisted | no |
 | `Failed` | Extraction or processing error; `errorMessage` set; reindex allowed | no |
 | `Quarantined` | Content that must not be processed (e.g. encrypted PDF); `quarantineReason` set | no |
 
-Transitions enforced by `Document`: `Uploaded → Extracting → Chunking → Ready`, `Ready|Failed → Uploaded` (reindex), `Uploaded` resume at startup, and `→ Failed|Quarantined` from any transient status.
+Transitions enforced by `Document`: `Uploaded → Extracting → Chunking → Embedding → Ready` (embedding disabled: `Chunking → Ready`), `Ready|Failed → Uploaded` (reindex), `Uploaded` resume at startup, and `→ Failed|Quarantined` from any transient status. `Ready` from `Embedding` requires `embeddedChunkCount == chunkCount` and records the embedding model.
 
 ## 4. Ingestion pipeline
 
@@ -69,7 +69,9 @@ sequenceDiagram
     Q->>W: dequeue id
     W->>P: ProcessAsync(id)
     P->>DB: Extracting, extract pages, insert document_pages
-    P->>DB: Chunking, insert document_chunks, Ready
+    P->>DB: Chunking, insert document_chunks
+    P->>DB: Embedding, reuse vectors by text hash, embed batches, insert chunk_embeddings
+    P->>DB: Ready (counts and embedding model)
     UI->>API: GET /api/documents (polled every 1.5 s while transient)
 ```
 
@@ -80,7 +82,7 @@ Details:
 3. **Dedupe**: a unique index on `documents.content_hash` guarantees no duplicates even under concurrent uploads; a race loser returns the winner's row.
 4. **Storage**: files are written under a generated GUID name; the original name is metadata only. A write failure leaves no row behind.
 5. **Queue**: `ChannelIngestionQueue` is a bounded in-memory `Channel<Guid>` (1 000 items). When full, upload fails with a retryable error. Because the queue is in-memory, the worker re-queues every document left in a transient status when the API starts.
-6. **Processor**: loads the document, reads the stored file, extracts text per page (`ITextExtractor`), removes any partial pages/chunks from an earlier attempt, inserts pages, builds a `PageMap` over the concatenated text, chunks, assigns page ranges and a context header (`file name (type) › section path`, or just the section path when it already starts with the document's title heading), and marks `Ready` with the page count. Domain or format errors mark the document `Failed`; encrypted PDFs mark it `Quarantined`.
+6. **Processor**: loads the document, reads the stored file, extracts text per page (`ITextExtractor`), removes any partial pages/chunks from an earlier attempt, inserts pages, builds a `PageMap` over the concatenated text, chunks, assigns page ranges and a context header (`file name (type) › section path`, or just the section path when it already starts with the document's title heading), and marks `Ready` with the page count. When embedding is enabled, the processor then moves the document to `Embedding`: vectors of the previous run whose embedded text hash matches are copied, the rest are embedded in batches, `embeddedChunkCount` is updated after each batch and the document becomes `Ready` with the model id. A provider failure (after the adapter's retries) marks it `Failed` with a clear message and keeps the chunks for inspection and reuse. Domain or format errors mark the document `Failed`; encrypted PDFs mark it `Quarantined`.
 7. **Reindex**: `POST /api/documents/{id}/reindex` resets a `Ready` or `Failed` document to `Uploaded` and enqueues it again; it returns `409` while the document is transient.
 
 ## 5. Text extraction
@@ -110,6 +112,8 @@ Offsets are half-open `[start, end)` into the page-concatenated text; `PageMap` 
 | Gemini `gemini-embedding-001` | `POST models/gemini-embedding-001:batchEmbedContents`, `outputDimensionality: 1024` | Key sent in the `x-goog-api-key` header, never in the URL; 403 is not retried |
 
 `HttpEmbeddingModel` (shared base) splits inputs into `Embedding:BatchSize` requests, keeps input order, retries transient failures (timeouts, network errors, 429, 5xx) up to `Embedding:MaxRetries` times with exponential backoff (0.5 s, 1 s, 2 s … capped at 8 s), and rejects responses with the wrong count, wrong dimensions or non-finite values. Failures surface as `EmbeddingProviderException` with `IsTransient`, which decides whether the future worker retries later. The embedded text is `context_header + "\n\n" + text_content`; `embedded_text_hash` lets later runs skip chunks whose embedded input did not change.
+
+`ChunkEmbeddingPipeline` runs after chunking (work items 5.1–5.4). Before the old chunks are replaced, it loads the document's vectors for the configured model keyed by hash; rebuilt chunks with the same hash reuse their vector without a provider call (reindex, or re-chunking with identical text). The rest are embedded `Embedding:BatchSize` at a time with `EmbeddingPurpose.Document`, and progress is saved after each batch so the UI can show "Embedding 12/45". The `embedding_models` row is created on first use; reusing a model id with a different provider or size is rejected. `POST /api/admin/embeddings/reindex` (loopback only) reindexes every `Ready`/`Failed` document for a model switch; old-model vectors stay.
 
 ## 8. Database schema
 
@@ -141,6 +145,8 @@ pgvector: the `AddPgvectorEmbeddings` migration runs `CREATE EXTENSION IF NOT EX
 | `GET` | `/health/ready` | `200`/`503` (database check) | – |
 | `GET` | `/health` | `200` JSON status (kept from Phase 0) | – |
 | `GET` | `/api/system/database-status` | `200` (kept from Phase 0) | – |
+| `GET` | `/api/system/embedding-status` | `200` enabled, provider, model, dimensions, batch size, reachable (null when disabled) | – |
+| `POST` | `/api/admin/embeddings/reindex` | `202` with queued count | `403` non-loopback, `409` embedding disabled |
 
 Errors use RFC 9457 ProblemDetails with `type`, `title`, `status`, `detail` and `traceId`. Typed exceptions (`DocumentValidationException`, `DocumentNotFoundException`, `DocumentConflictException`, queue-full) are mapped in `GlobalExceptionHandler`; unexpected exceptions return `500` without leaking details.
 
@@ -166,7 +172,7 @@ No secrets are stored in the repository. PostgreSQL credentials live in `.env` (
 
 ## 11. Frontend
 
-The UI (`frontend/src`) is a single dashboard page composed of `HealthSection` and `DocumentsSection`. `lib/apiClient.ts` wraps `fetch` with a base URL and a typed `ApiError` that parses ProblemDetails; `lib/api.ts` and `lib/documents.ts` expose health, configuration and document calls. `DocumentsSection` provides upload with metadata, a status table with badges, polling while documents are transient, page-based text preview, paged chunk inspection, reindex and delete, each with its own error message.
+The UI (`frontend/src`) is a single dashboard page composed of `HealthSection` and `DocumentsSection`. `lib/apiClient.ts` wraps `fetch` with a base URL and a typed `ApiError` that parses ProblemDetails; `lib/api.ts` and `lib/documents.ts` expose health, embedding status, configuration and document calls. The page shows health, database and embedding cards (the latter with a live provider probe). `DocumentsSection` provides upload with metadata, a status table with badges ("Embedding 12/45" while vectors are written, vector count and model when ready), polling while documents are transient, page-based text preview, paged chunk inspection (section path, context header, embedded-with badge), reindex and delete, each with its own error message.
 
 ## 12. CI and quality gates
 
@@ -183,7 +189,7 @@ The UI (`frontend/src`) is a single dashboard page composed of `HealthSection` a
 
 | Area | Current state | Next step |
 |---|---|---|
-| Embeddings | pgvector storage and store, bge-m3 (Ollama) and Gemini adapters with tests; no vectors written yet, `Embedding` status reserved | `Embedding` worker stage after `Chunking`, `embedded_text_hash` reuse, bulk re-embed endpoint, query embedding for search ([ADR-0002](adr/0002-vector-store-pgvector.md), [ADR-0003](adr/0003-local-first-llm.md), [ADR-0008](adr/0008-structure-aware-chunking-and-embeddings.md)) |
+| Embeddings | Full pipeline: chunks embedded after `Chunking`, vectors stored in pgvector, reuse on reindex, bulk re-embed endpoint, status card | Query embedding and vector search (Phase 5) ([ADR-0002](adr/0002-vector-store-pgvector.md), [ADR-0003](adr/0003-local-first-llm.md), [ADR-0008](adr/0008-structure-aware-chunking-and-embeddings.md)) |
 | Search | No retrieval endpoints | pgvector + PostgreSQL full-text hybrid search |
 | Chunking | Structure-aware blocks with section paths; token counts estimated from characters | Exact token counts from the bge-m3 tokenizer; tune sizes once retrieval quality can be measured |
 | Encryption | Plaintext on disk and in the database | Envelope encryption for files ([ADR-0006](adr/0006-encryption-at-rest.md)) |

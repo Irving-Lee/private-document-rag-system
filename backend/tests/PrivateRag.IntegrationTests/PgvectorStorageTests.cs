@@ -59,7 +59,7 @@ public sealed class PgvectorStorageTests
     }
 
     [Fact]
-    public async Task Chunks_StoreContextHeaderAndNoEmbeddingHashYet()
+    public async Task Chunks_StoreContextHeaderAndEmbeddedTextHash()
     {
         if (!_fixture.Available)
         {
@@ -79,7 +79,7 @@ public sealed class PgvectorStorageTests
 
         // The chunk starts with the title heading, so its section path is just the title.
         Assert.Equal("lease (Lease) › Lease Agreement", chunk.ContextHeader);
-        Assert.Null(chunk.EmbeddedTextHash);
+        Assert.Equal(EmbeddedText.Hash(chunk.ContextHeader, chunk.TextContent), chunk.EmbeddedTextHash);
 
         await client.DeleteAsync($"/api/documents/{id}");
     }
@@ -125,7 +125,8 @@ public sealed class PgvectorStorageTests
                 new ChunkEmbedding(chunkIds[1], modelId, second, now),
             ]);
 
-            var row = Assert.Single(await store.GetForChunkAsync(chunkIds[0]));
+            // The fake embedding pipeline already stored a row for another model; pick the test model's.
+            var row = Assert.Single(await store.GetForChunkAsync(chunkIds[0]), stored => stored.ModelId == modelId);
             Assert.Equal(first, row.Embedding);
             Assert.Equal(1024, row.Dimensions);
             Assert.Equal(modelId, row.ModelId);

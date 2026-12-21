@@ -73,6 +73,47 @@ public sealed class ChunkEmbeddingStore : IChunkEmbeddingStore
         return await ReadAsync(command, cancellationToken);
     }
 
+    public async Task<IReadOnlyList<ChunkEmbedding>> GetByChunkIdsAsync(IReadOnlyCollection<Guid> chunkIds, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(chunkIds);
+        if (chunkIds.Count == 0)
+        {
+            return [];
+        }
+
+        await using var command = _dataSource.CreateCommand($"{SelectColumns} WHERE chunk_id = ANY($1) ORDER BY chunk_id, model_id");
+        command.Parameters.Add(new NpgsqlParameter { Value = chunkIds.ToArray(), NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Uuid });
+        return await ReadAsync(command, cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<ChunkEmbedding>> GetForDocumentAsync(Guid documentId, string modelId, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(modelId);
+
+        await using var command = _dataSource.CreateCommand(
+            $"SELECT e.id, e.chunk_id, e.model_id, e.dimensions, e.embedding, e.embedded_at FROM chunk_embeddings e " +
+            "JOIN document_chunks c ON c.id = e.chunk_id " +
+            "WHERE c.document_id = $1 AND e.model_id = $2 ORDER BY e.embedded_at DESC, e.id");
+        command.Parameters.Add(new NpgsqlParameter { Value = documentId, NpgsqlDbType = NpgsqlDbType.Uuid });
+        command.Parameters.Add(new NpgsqlParameter { Value = modelId, NpgsqlDbType = NpgsqlDbType.Varchar });
+        return await ReadAsync(command, cancellationToken);
+    }
+
+    public async Task<int> DeleteForChunksAsync(IReadOnlyCollection<Guid> chunkIds, string modelId, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(chunkIds);
+        ArgumentException.ThrowIfNullOrWhiteSpace(modelId);
+        if (chunkIds.Count == 0)
+        {
+            return 0;
+        }
+
+        await using var command = _dataSource.CreateCommand("DELETE FROM chunk_embeddings WHERE chunk_id = ANY($1) AND model_id = $2");
+        command.Parameters.Add(new NpgsqlParameter { Value = chunkIds.ToArray(), NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Uuid });
+        command.Parameters.Add(new NpgsqlParameter { Value = modelId, NpgsqlDbType = NpgsqlDbType.Varchar });
+        return await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
     public async Task<IReadOnlyList<ChunkEmbeddingHit>> SearchAsync(
         string modelId,
         IReadOnlyList<float> queryEmbedding,

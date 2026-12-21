@@ -17,7 +17,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261220132932_AddPgvectorEmbeddings";
+    public override string LastMigrationId => "20261221110257_AddEmbeddingProgress";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -34,6 +34,10 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .ValueGeneratedOnAdd()
                     .HasColumnType("uuid")
                     .HasColumnName("id");
+
+                b.Property<int>("ChunkCount")
+                    .HasColumnType("integer")
+                    .HasColumnName("chunk_count");
 
                 b.Property<string>("ContentHash")
                     .IsRequired()
@@ -60,6 +64,15 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateOnly?>("DocumentDate")
                     .HasColumnType("date")
                     .HasColumnName("document_date");
+
+                b.Property<int>("EmbeddedChunkCount")
+                    .HasColumnType("integer")
+                    .HasColumnName("embedded_chunk_count");
+
+                b.Property<string>("EmbeddingModelId")
+                    .HasMaxLength(128)
+                    .HasColumnType("character varying(128)")
+                    .HasColumnName("embedding_model_id");
 
                 b.Property<string>("ErrorMessage")
                     .HasMaxLength(2000)

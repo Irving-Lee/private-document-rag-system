@@ -110,5 +110,17 @@ public sealed class DocumentChunk
     /// <summary>SHA-256 of the text that was embedded; lets reindexing reuse vectors for unchanged chunks.</summary>
     public string? EmbeddedTextHash { get; private set; }
 
+    /// <summary>Records the SHA-256 (lower-case hex) of the exact text sent to the embedding model.</summary>
+    public void RecordEmbeddedTextHash(string embeddedTextHash)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(embeddedTextHash);
+        if (embeddedTextHash.Length != 64)
+        {
+            throw new ArgumentException("Embedded text hash must be a 64-character SHA-256 hex string.", nameof(embeddedTextHash));
+        }
+
+        EmbeddedTextHash = embeddedTextHash;
+    }
+
     public DateTimeOffset CreatedAt { get; private set; }
 }

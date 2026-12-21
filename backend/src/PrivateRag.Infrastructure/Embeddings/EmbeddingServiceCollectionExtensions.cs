@@ -9,8 +9,10 @@ public static class EmbeddingServiceCollectionExtensions
 {
     /// <summary>
     /// Binds <see cref="EmbeddingOptions"/> and, when embedding is enabled, registers the
-    /// configured <see cref="IEmbeddingModel"/> with an HTTP client. Invalid settings fail
-    /// at startup with a clear message (work item 4.6). When disabled, no model is registered.
+    /// configured <see cref="IEmbeddingModel"/> with an HTTP client and the
+    /// <see cref="ChunkEmbeddingPipeline"/> the ingestion worker uses. Invalid settings fail
+    /// at startup with a clear message (work item 4.6). When disabled, no model is registered,
+    /// so <c>DocumentProcessor</c> finishes at <c>Ready</c> without vectors.
     /// </summary>
     public static IServiceCollection AddEmbedding(this IServiceCollection services, IConfiguration configuration)
     {
@@ -18,6 +20,8 @@ public static class EmbeddingServiceCollectionExtensions
         options.Validate();
 
         services.AddSingleton<IOptions<EmbeddingOptions>>(Options.Create(options));
+        services.AddScoped<IEmbeddingStatusService, EmbeddingStatusService>();
+        services.AddScoped<IEmbeddingReembedService, EmbeddingReembedService>();
 
         if (!options.Enabled)
         {
@@ -34,6 +38,9 @@ public static class EmbeddingServiceCollectionExtensions
                 ? new GeminiEmbeddingModel(options, httpClient)
                 : new OllamaEmbeddingModel(options, httpClient);
         });
+
+        services.AddScoped<IEmbeddingModelRegistry, EmbeddingModelRegistry>();
+        services.AddScoped<ChunkEmbeddingPipeline>();
 
         return services;
     }

@@ -78,6 +78,15 @@ public sealed class Document
 
     public int PageCount { get; private set; }
 
+    /// <summary>Number of chunks created by the last successful run.</summary>
+    public int ChunkCount { get; private set; }
+
+    /// <summary>Number of chunks that have a stored vector for <see cref="EmbeddingModelId"/>.</summary>
+    public int EmbeddedChunkCount { get; private set; }
+
+    /// <summary>Model that embedded the chunks; null when embedding was disabled or the run failed.</summary>
+    public string? EmbeddingModelId { get; private set; }
+
     public DocumentStatus Status { get; private set; } = DocumentStatus.Uploaded;
 
     public string? ErrorMessage { get; private set; }
@@ -102,17 +111,56 @@ public sealed class Document
 
     public void StartChunking(DateTimeOffset now) => MoveTo(DocumentStatus.Chunking, now);
 
-    /// <summary>Reserved for the embedding phase; no worker transitions here yet.</summary>
     public void StartEmbedding(DateTimeOffset now) => MoveTo(DocumentStatus.Embedding, now);
 
-    public void MarkReady(int pageCount, DateTimeOffset now)
+    /// <summary>Reports embedding progress so the UI can show "Embedding 12/45".</summary>
+    public void ReportEmbeddingProgress(int chunkCount, int embeddedChunkCount, DateTimeOffset now)
+    {
+        if (Status != DocumentStatus.Embedding)
+        {
+            throw new InvalidOperationException($"Cannot report embedding progress for a {Status} document.");
+        }
+
+        ArgumentOutOfRangeException.ThrowIfNegative(chunkCount);
+        ArgumentOutOfRangeException.ThrowIfNegative(embeddedChunkCount);
+        if (embeddedChunkCount > chunkCount)
+        {
+            throw new ArgumentOutOfRangeException(nameof(embeddedChunkCount), "Embedded chunks cannot exceed the chunk count.");
+        }
+
+        ChunkCount = chunkCount;
+        EmbeddedChunkCount = embeddedChunkCount;
+        UpdatedAtUtc = now;
+    }
+
+    /// <summary>
+    /// Marks the document ready. <paramref name="embeddingModelId"/> is the model that embedded
+    /// every chunk, or null when embedding was disabled for this run.
+    /// </summary>
+    public void MarkReady(int pageCount, int chunkCount, string? embeddingModelId, DateTimeOffset now)
     {
         if (Status != DocumentStatus.Chunking && Status != DocumentStatus.Embedding)
         {
             throw new InvalidOperationException($"Cannot mark a {Status} document as ready.");
         }
 
+        if (Status == DocumentStatus.Chunking && embeddingModelId is not null)
+        {
+            throw new InvalidOperationException("A document that was not embedded cannot record an embedding model.");
+        }
+
+        ArgumentOutOfRangeException.ThrowIfNegative(chunkCount);
+
+        if (Status == DocumentStatus.Embedding &&
+            (string.IsNullOrWhiteSpace(embeddingModelId) || EmbeddedChunkCount != chunkCount))
+        {
+            throw new InvalidOperationException("A document can only become ready once every chunk is embedded.");
+        }
+
         PageCount = pageCount;
+        ChunkCount = chunkCount;
+        EmbeddedChunkCount = embeddingModelId is null ? 0 : EmbeddedChunkCount;
+        EmbeddingModelId = embeddingModelId;
         Status = DocumentStatus.Ready;
         ErrorMessage = null;
         ProcessedAtUtc = now;
@@ -172,6 +220,9 @@ public sealed class Document
         QuarantineReason = null;
         ProcessedAtUtc = null;
         PageCount = 0;
+        ChunkCount = 0;
+        EmbeddedChunkCount = 0;
+        EmbeddingModelId = null;
         UpdatedAtUtc = now;
     }
 

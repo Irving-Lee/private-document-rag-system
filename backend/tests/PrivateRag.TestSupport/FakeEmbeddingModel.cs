@@ -33,6 +33,9 @@ public sealed class FakeEmbeddingModel : IEmbeddingModel
     /// <summary>Artificial delay per call, cancelled by the caller's token.</summary>
     public TimeSpan Delay { get; set; }
 
+    /// <summary>Answer for <see cref="CheckHealthAsync"/>.</summary>
+    public bool Reachable { get; set; } = true;
+
     public int CallCount { get; private set; }
 
     public IReadOnlyList<IReadOnlyList<string>> Batches
@@ -72,6 +75,8 @@ public sealed class FakeEmbeddingModel : IEmbeddingModel
 
         return inputs.Select(Embed).ToList();
     }
+
+    public Task<bool> CheckHealthAsync(CancellationToken cancellationToken = default) => Task.FromResult(Reachable);
 
     /// <summary>The vector <see cref="EmbedAsync"/> produces for <paramref name="text"/>.</summary>
     public float[] Embed(string text)

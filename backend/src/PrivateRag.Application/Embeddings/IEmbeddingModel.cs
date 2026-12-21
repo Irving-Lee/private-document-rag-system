@@ -30,4 +30,10 @@ public interface IEmbeddingModel
         IReadOnlyList<string> inputs,
         EmbeddingPurpose purpose,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Lightweight provider check for the status card: returns false instead of throwing when
+    /// the provider is down. Never sends document text and never throws for provider errors.
+    /// </summary>
+    Task<bool> CheckHealthAsync(CancellationToken cancellationToken = default);
 }

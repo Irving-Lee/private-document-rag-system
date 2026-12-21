@@ -4,8 +4,10 @@ import { useCallback, useEffect, useState } from "react";
 import DocumentsSection from "@/components/DocumentsSection";
 import {
   fetchDatabaseStatus,
+  fetchEmbeddingStatus,
   fetchHealth,
   type DatabaseStatus,
+  type EmbeddingStatus,
   type HealthStatus,
 } from "@/lib/api";
 import { API_BASE_URL } from "@/lib/apiClient";
@@ -20,10 +22,14 @@ export default function HomePage() {
   const [database, setDatabase] = useState<ViewState<DatabaseStatus>>({
     state: "loading",
   });
+  const [embedding, setEmbedding] = useState<ViewState<EmbeddingStatus>>({
+    state: "loading",
+  });
 
   const load = useCallback(async () => {
     setHealth({ state: "loading" });
     setDatabase({ state: "loading" });
+    setEmbedding({ state: "loading" });
 
     const healthResult = await fetchHealth();
     setHealth(
@@ -37,6 +43,13 @@ export default function HomePage() {
       databaseResult.ok
         ? { state: "ok", value: databaseResult.data }
         : { state: "error", message: databaseResult.error },
+    );
+
+    const embeddingResult = await fetchEmbeddingStatus();
+    setEmbedding(
+      embeddingResult.ok
+        ? { state: "ok", value: embeddingResult.data }
+        : { state: "error", message: embeddingResult.error },
     );
   }, []);
 
@@ -95,6 +108,36 @@ export default function HomePage() {
             </>
           )}
         </article>
+
+        <article className="card">
+          <h2>Embeddings</h2>
+          <p className="endpoint">{API_BASE_URL}/api/system/embedding-status</p>
+          {embedding.state === "loading" && <p className="muted">Checking&hellip;</p>}
+          {embedding.state === "error" && (
+            <p className="bad">Unreachable &mdash; {embedding.message}</p>
+          )}
+          {embedding.state === "ok" &&
+            (embedding.value.enabled ? (
+              <>
+                <p className={embedding.value.reachable ? "good" : "bad"}>
+                  {embedding.value.reachable ? "Provider reachable" : "Provider not reachable"}
+                </p>
+                <p className="muted">Provider: {embedding.value.provider}</p>
+                <p className="muted">
+                  Model: {embedding.value.model} ({embedding.value.dimensions} dimensions)
+                </p>
+                {embedding.value.message && <p className="bad">{embedding.value.message}</p>}
+              </>
+            ) : (
+              <>
+                <p className="muted">Disabled</p>
+                <p className="muted">
+                  Documents finish at Ready without vectors. Set Embedding:Enabled=true and start
+                  Ollama to embed (see docs/setup.md).
+                </p>
+              </>
+            ))}
+        </article>
       </section>
 
       <button type="button" className="refresh" onClick={() => void load()}>
@@ -105,10 +148,10 @@ export default function HomePage() {
 
       <footer className="footer">
         <p className="muted">
-          Phase 3.1 ingests .txt, .md and text-based .pdf files, extracts text
-          per page, and chunks documents in a background worker. Embeddings,
-          semantic search, OCR, chat and authentication are planned for later
-          phases.
+          Vault ingests .txt, .md and text-based .pdf files, extracts text per
+          page, chunks documents and (when enabled) embeds every chunk with a
+          local model into pgvector. Semantic search, OCR, chat and
+          authentication are planned for later phases.
         </p>
       </footer>
     </main>

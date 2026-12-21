@@ -115,7 +115,17 @@ Offsets are half-open `[start, end)` into the page-concatenated text; `PageMap` 
 
 `ChunkEmbeddingPipeline` runs after chunking (work items 5.1–5.4). Before the old chunks are replaced, it loads the document's vectors for the configured model keyed by hash; rebuilt chunks with the same hash reuse their vector without a provider call (reindex, or re-chunking with identical text). The rest are embedded `Embedding:BatchSize` at a time with `EmbeddingPurpose.Document`, and progress is saved after each batch so the UI can show "Embedding 12/45". The `embedding_models` row is created on first use; reusing a model id with a different provider or size is rejected. `POST /api/admin/embeddings/reindex` (loopback only) reindexes every `Ready`/`Failed` document for a model switch; old-model vectors stay.
 
-## 8. Database schema
+## 8. Search
+
+Hybrid search (Phase 5, [ADR-0009](adr/0009-hybrid-search.md)) combines two candidate lists and fuses them with Reciprocal Rank Fusion:
+
+1. **Vector side**: the query is embedded with `EmbeddingPurpose.Query` and `ChunkEmbeddingStore.SearchAsync` returns the top `Search:VectorCandidates` (50) chunks by cosine distance from the HNSW index.
+2. **Keyword side**: `websearch_to_tsquery('english', @query)` against the generated `document_chunks.search_vector` (section path + chunk text), ranked by `ts_rank`, top `Search:KeywordCandidates` (50).
+3. **Filters** (document types, tags, date range) and `Ready` documents with vectors of the configured model apply to both sides.
+4. **Fusion**: `score = Σ 1 / (60 + rank)` over the lists a chunk appears in; the top `top` results carry the match mode (`vector`, `keyword`, `both`) and raw scores.
+5. When embedding is disabled or the provider fails, the response is keyword-only (`mode: "keyword"`).
+
+## 9. Database schema
 
 | Table | Key columns | Indexes |
 |---|---|---|
@@ -123,13 +133,14 @@ Offsets are half-open `[start, end)` into the page-concatenated text; `PageMap` 
 | `document_pages` | `document_id`, `page_number` (composite PK), `extracted_text`, `extraction_method`, `ocr_confidence` | PK, FK cascade |
 | `document_chunks` | `id`, `document_id`, `chunk_index`, `text_content`, `character_count`, `start_offset`, `end_offset`, `page_start`, `page_end`, `section_path`, `token_count`, `context_header`, `embedded_text_hash`, `created_at` | PK, unique `(document_id, chunk_index)`, FK cascade |
 | `embedding_models` | `model_id` (PK), `provider`, `dimensions`, `normalization`, `created_at` | PK |
+| `document_chunks.search_vector` | generated `tsvector` of `section_path` + `text_content` (`english`), outside the EF model | GIN |
 | `chunk_embeddings` | `id`, `chunk_id`, `model_id`, `dimensions`, `embedding vector(1024)`, `embedded_at` | PK, unique `(chunk_id, model_id)`, FK cascade to chunks and models, HNSW `vector_cosine_ops` index (m = 16, ef_construction = 64) |
 
 Migrations are `InitialSchema` and `AddPgvectorEmbeddings`. Deleting a document removes its pages, chunks and embeddings (cascade) and then the stored file.
 
 pgvector: the `AddPgvectorEmbeddings` migration runs `CREATE EXTENSION IF NOT EXISTS vector` before creating the table. The API's data source registers pgvector's `vector` type (`Pgvector` package, `UseVector()`), which requires the extension to exist, so migrations run through a design-time `AppDbContext` factory on a plain connection. EF Core has no pgvector type mapping (`Pgvector.EntityFrameworkCore` targets EF Core 9), so `chunk_embeddings` is outside the EF model and accessed through `ChunkEmbeddingStore` with parameterised SQL. Embeddings are fixed at 1 024 dimensions because pgvector's HNSW index supports at most 2 000 for `vector`; Gemini requests that output size explicitly.
 
-## 9. API surface
+## 10. API surface
 
 | Method | Route | Success | Errors |
 |---|---|---|---|
@@ -146,11 +157,13 @@ pgvector: the `AddPgvectorEmbeddings` migration runs `CREATE EXTENSION IF NOT EX
 | `GET` | `/health` | `200` JSON status (kept from Phase 0) | – |
 | `GET` | `/api/system/database-status` | `200` (kept from Phase 0) | – |
 | `GET` | `/api/system/embedding-status` | `200` enabled, provider, model, dimensions, batch size, reachable (null when disabled) | – |
+| `POST` | `/api/search` | `200` `{ mode, tookMs, results }` (Phase 5) | `400` invalid query or paging |
+| `GET` | `/api/search/config` | `200` semantic availability, limits (Phase 5) | – |
 | `POST` | `/api/admin/embeddings/reindex` | `202` with queued count | `403` non-loopback, `409` embedding disabled |
 
 Errors use RFC 9457 ProblemDetails with `type`, `title`, `status`, `detail` and `traceId`. Typed exceptions (`DocumentValidationException`, `DocumentNotFoundException`, `DocumentConflictException`, queue-full) are mapped in `GlobalExceptionHandler`; unexpected exceptions return `500` without leaking details.
 
-## 10. Configuration and secrets
+## 11. Configuration and secrets
 
 | Setting | Where | Default |
 |---|---|---|
@@ -170,11 +183,11 @@ Errors use RFC 9457 ProblemDetails with `type`, `title`, `status`, `detail` and 
 
 No secrets are stored in the repository. PostgreSQL credentials live in `.env` (git-ignored) for Docker Compose and in user secrets for the API; the Gemini key goes to user secrets too.
 
-## 11. Frontend
+## 12. Frontend
 
 The UI (`frontend/src`) is a single dashboard page composed of `HealthSection` and `DocumentsSection`. `lib/apiClient.ts` wraps `fetch` with a base URL and a typed `ApiError` that parses ProblemDetails; `lib/api.ts` and `lib/documents.ts` expose health, embedding status, configuration and document calls. The page shows health, database and embedding cards (the latter with a live provider probe). `DocumentsSection` provides upload with metadata, a status table with badges ("Embedding 12/45" while vectors are written, vector count and model when ready), polling while documents are transient, page-based text preview, paged chunk inspection (section path, context header, embedded-with badge), reindex and delete, each with its own error message.
 
-## 12. CI and quality gates
+## 13. CI and quality gates
 
 `.github/workflows/ci.yml` runs on every push and pull request to `main`:
 
@@ -185,12 +198,12 @@ The UI (`frontend/src`) is a single dashboard page composed of `HealthSection` a
 
 `main` is protected and requires both jobs to pass.
 
-## 13. Known limitations and next steps
+## 14. Known limitations and next steps
 
 | Area | Current state | Next step |
 |---|---|---|
 | Embeddings | Full pipeline: chunks embedded after `Chunking`, vectors stored in pgvector, reuse on reindex, bulk re-embed endpoint, status card | Query embedding and vector search (Phase 5) ([ADR-0002](adr/0002-vector-store-pgvector.md), [ADR-0003](adr/0003-local-first-llm.md), [ADR-0008](adr/0008-structure-aware-chunking-and-embeddings.md)) |
-| Search | No retrieval endpoints | pgvector + PostgreSQL full-text hybrid search |
+| Search | Hybrid search in progress (full-text index and fusion groundwork) | `/api/search`, UI search view |
 | Chunking | Structure-aware blocks with section paths; token counts estimated from characters | Exact token counts from the bge-m3 tokenizer; tune sizes once retrieval quality can be measured |
 | Encryption | Plaintext on disk and in the database | Envelope encryption for files ([ADR-0006](adr/0006-encryption-at-rest.md)) |
 | Auth | Single local user, no auth | Local accounts if the app is ever exposed beyond localhost |

@@ -27,7 +27,7 @@ Each side returns its top `VectorCandidates` / `KeywordCandidates` (default 50).
 
 ### D3 – Filters
 
-`docTypes` (any-of), `tags` (any-of, PostgreSQL array overlap) and `documentDateFrom` / `documentDateTo` are applied to both candidate lists before ranking, and only chunks of `Ready` documents with vectors of the configured model are considered.
+`docTypes` (any-of), `tags` (any-of, PostgreSQL array overlap) and `documentDateFrom` / `documentDateTo` are applied to both candidate lists before ranking, and only chunks of `Ready` documents are considered. The vector side additionally uses only vectors of the configured `Embedding:Model`, so documents embedded with an older model stay findable by keyword until they are reindexed.
 
 ### D4 – Results
 

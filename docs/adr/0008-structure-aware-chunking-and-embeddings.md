@@ -31,6 +31,8 @@ Each chunk gets a context header `Title › Section path`. The title is the file
 
 Default: **`bge-m3` via Ollama** (`http://localhost:11434`), 1024 dimensions, multilingual, CPU-friendly, strong on long legal text. Gemini `gemini-embedding-001` is an opt-in alternative behind the same `IEmbeddingModel` interface; its key lives in user secrets. Embedding is off by default (`Embedding:Enabled = false`).
 
+Implementation notes: `IEmbeddingModel` takes an `EmbeddingPurpose` (`Document` or `Query`) so Gemini can use `RETRIEVAL_DOCUMENT`/`RETRIEVAL_QUERY`; bge-m3 ignores it. Both adapters share `HttpEmbeddingModel`, which batches by `Embedding:BatchSize`, retries timeouts, 429 and 5xx with exponential backoff up to `Embedding:MaxRetries`, and treats 4xx client errors as permanent (`EmbeddingProviderException.IsTransient = false`). The Gemini key is sent in the `x-goog-api-key` header, never in the URL, and error messages never echo it. Adapter tests use a recording `HttpMessageHandler`; one live test against a real Ollama (`PRIVATERAG_OLLAMA_TEST=1`) checks that bge-m3 returns 1024-d normalised vectors and ranks a related sentence higher than an unrelated one.
+
 ### D4 – Storage
 
 Vectors live in a separate `chunk_embeddings` table, one row per chunk per model (`chunk_id`, `model_id`, `embedding vector`, `embedded_at`), with a unique `(chunk_id, model_id)` and an HNSW index for cosine distance. An `embedding_models` table records provider, model id and dimensions. This keeps vectors for several models side by side, so the M2 evaluation harness can compare them and a model switch does not destroy the old index.

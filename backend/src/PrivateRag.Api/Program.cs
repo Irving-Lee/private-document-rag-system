@@ -6,6 +6,7 @@ using PrivateRag.Api.Hosting;
 using PrivateRag.Application.Chunks;
 using PrivateRag.Application.Configuration;
 using PrivateRag.Infrastructure;
+using PrivateRag.Infrastructure.Embeddings;
 
 public partial class Program
 {
@@ -21,6 +22,7 @@ public partial class Program
         builder.Services.AddControllers();
         builder.Services.AddSwaggerGen();
         builder.Services.AddInfrastructure(builder.Configuration);
+        builder.Services.AddEmbedding(builder.Configuration);
 
         builder.Services.Configure<DocumentStorageOptions>(
             builder.Configuration.GetSection(DocumentStorageOptions.SectionName));

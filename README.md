@@ -1,6 +1,6 @@
 # Private Document RAG System (Vault)
 
-A local-first system for ingesting private documents (leases, policies, contracts, tax letters) and preparing them for retrieval-augmented question answering. The current release covers ingestion, page-aware text extraction, chunking and inspection. Embeddings, vector search and answer generation are planned next.
+A local-first system for ingesting private documents (leases, policies, contracts, tax letters) and preparing them for retrieval-augmented question answering. The current release covers ingestion, page-aware text extraction, chunking and inspection, pgvector embedding storage and the bge-m3 (Ollama) / Gemini embedding adapters. The embedding pipeline stage, vector search and answer generation are planned next.
 
 ## Status
 
@@ -12,7 +12,7 @@ A local-first system for ingesting private documents (leases, policies, contract
 | 3 | Chunking and retrieval preparation | Done |
 | 3.1 | Architecture hardening: lifecycle, background worker, dedupe, pages, CI, docs, ADRs | Done |
 | 3.2 | Structure-aware chunking with section paths and token counts ([ADR-0008](docs/adr/0008-structure-aware-chunking-and-embeddings.md)) | Done |
-| 4 | Embeddings: pgvector storage, context headers ([ADR-0008](docs/adr/0008-structure-aware-chunking-and-embeddings.md)) | In progress |
+| 4 | Embeddings: pgvector storage, context headers, bge-m3 via Ollama and opt-in Gemini adapters ([ADR-0008](docs/adr/0008-structure-aware-chunking-and-embeddings.md)) | In progress |
 
 ## Stack
 
@@ -22,6 +22,7 @@ A local-first system for ingesting private documents (leases, policies, contract
 | Backend | ASP.NET Core Web API on .NET 11, controller-based, ProblemDetails errors |
 | Database | PostgreSQL 16 with pgvector (`pgvector/pgvector:pg16`), EF Core 11, Npgsql |
 | PDF | Official `PdfPig` 0.1.16 |
+| Embeddings | `bge-m3` (1024-d) via local Ollama by default; Gemini `gemini-embedding-001` opt-in, key in user secrets |
 | Storage | Local filesystem (`storage/documents`, git-ignored) |
 | Build settings | `Directory.Build.props` (nullable, warnings as errors), `global.json` (SDK 11.0.101) |
 
@@ -31,12 +32,15 @@ A local-first system for ingesting private documents (leases, policies, contract
 backend/
   PrivateRag.slnx
   src/PrivateRag.Api             HTTP API, exception mapping, health checks, ingestion worker
-  src/PrivateRag.Application     use-case contracts, DTOs, validation, chunking, typed errors
+  src/PrivateRag.Application     use-case contracts, DTOs, validation, chunking, embeddings, typed errors
   src/PrivateRag.Domain          Document aggregate, pages, chunks, lifecycle rules
-  src/PrivateRag.Infrastructure  EF Core, file storage, PDF/text extraction, queue, processor
-  tests/PrivateRag.Application.Tests   structure parser, chunker, context header, page map, validator (88)
-  tests/PrivateRag.Api.Tests           health endpoints, configuration binding (5)
-  tests/PrivateRag.IntegrationTests    end-to-end and pgvector storage against real PostgreSQL (11)
+  src/PrivateRag.Infrastructure  EF Core, file storage, PDF/text extraction, queue, processor,
+                                 embedding adapters (Ollama, Gemini), ChunkEmbeddingStore
+  tests/PrivateRag.Application.Tests      structure parser, chunker, context header, page map, validator, embedding options (107)
+  tests/PrivateRag.Api.Tests              health endpoints, configuration binding (5)
+  tests/PrivateRag.Infrastructure.Tests   Ollama/Gemini adapters, batching, retries, registration (20)
+  tests/PrivateRag.TestSupport            fakes shared by the test projects (FakeEmbeddingModel)
+  tests/PrivateRag.IntegrationTests       end-to-end and pgvector storage against real PostgreSQL (11)
 frontend/                        Next.js UI (src/app, src/components, src/lib)
 docs/                            architecture, setup, phase notes, adr/
 .github/workflows/ci.yml         backend + frontend CI
@@ -61,6 +65,8 @@ dotnet run                    # http://localhost:5000, Swagger at /swagger
 cd frontend
 npm ci && npm run dev         # http://localhost:3000
 ```
+
+Optional, for local embeddings: install [Ollama](https://ollama.com), run `ollama pull bge-m3` and set `Embedding__Enabled=true` before `dotnet run`. See [docs/setup.md](docs/setup.md#4-embeddings-optional).
 
 Tests: `dotnet test backend/PrivateRag.slnx`. Integration tests start a disposable PostgreSQL container through Testcontainers; if Docker is unavailable, set `PRIVATERAG_TEST_CONNECTION` to an existing database instead. Full instructions are in [docs/setup.md](docs/setup.md).
 

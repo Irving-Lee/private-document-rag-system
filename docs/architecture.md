@@ -21,8 +21,8 @@ flowchart LR
 | Project | Depends on | Contains |
 |---|---|---|
 | `PrivateRag.Domain` | – | `Document` aggregate, `DocumentPage`, `DocumentChunk`, `DocumentStatus`, `DocumentType`, `ExtractionMethod` |
-| `PrivateRag.Application` | Domain | `IDocumentService`, `IIngestionQueue`, `IDocumentProcessor`, `ITextExtractor`, `IFileStorage`, `IDocumentChunkQueryService`, DTOs, `DocumentValidator`, `StructureParser`, `TextChunker`, `PageMap`, `ChunkingOptions`, `DocumentStorageOptions`, typed exceptions |
-| `PrivateRag.Infrastructure` | Application | `AppDbContext` + configurations, `DocumentService`, `DocumentProcessor`, `ChannelIngestionQueue`, `DocumentTextExtractor`, `LocalFileStorage`, DI extension |
+| `PrivateRag.Application` | Domain | `IDocumentService`, `IIngestionQueue`, `IDocumentProcessor`, `ITextExtractor`, `IFileStorage`, `IDocumentChunkQueryService`, DTOs, `DocumentValidator`, `StructureParser`, `TextChunker`, `PageMap`, `ChunkingOptions`, `ContextHeaderBuilder`, `IEmbeddingModel`, `EmbeddingOptions`, `EmbeddingProviderException`, `IChunkEmbeddingStore`, `DocumentStorageOptions`, typed exceptions |
+| `PrivateRag.Infrastructure` | Application | `AppDbContext` + configurations, `DocumentService`, `DocumentProcessor`, `ChannelIngestionQueue`, `DocumentTextExtractor`, `LocalFileStorage`, `HttpEmbeddingModel` base with `OllamaEmbeddingModel` and `GeminiEmbeddingModel`, `ChunkEmbeddingStore`, DI extensions |
 | `PrivateRag.Api` | all | `DocumentsController`, `DocumentChunksController`, `HealthController`, `SystemController`, `GlobalExceptionHandler`, `IngestionWorker`, `DatabaseHealthCheck` |
 
 All projects share `Directory.Build.props` (net11.0, nullable enabled, warnings as errors) and `global.json` pins SDK 11.0.101.
@@ -36,7 +36,7 @@ All projects share `Directory.Build.props` (net11.0, nullable enabled, warnings 
 | `Uploaded` | File and hash stored, waiting for the worker | yes |
 | `Extracting` | Text extraction in progress | yes |
 | `Chunking` | Splitting text into chunks | yes |
-| `Embedding` | Reserved for the embedding phase | yes |
+| `Embedding` | Reserved for the embedding pipeline stage (step 5) | yes |
 | `Ready` | Pages and chunks persisted | no |
 | `Failed` | Extraction or processing error; `errorMessage` set; reindex allowed | no |
 | `Quarantined` | Content that must not be processed (e.g. encrypted PDF); `quarantineReason` set | no |
@@ -100,7 +100,18 @@ Chunking is structure-aware (see [ADR-0008](adr/0008-structure-aware-chunking-an
 
 Offsets are half-open `[start, end)` into the page-concatenated text; `PageMap` converts each chunk to a page range (`page_start`..`page_end`). Fixed-size windows were rejected in [ADR-0005](adr/0005-chunking-strategy.md), which ADR-0008 supersedes.
 
-## 7. Database schema
+## 7. Embedding models
+
+`IEmbeddingModel` turns chunk texts into 1 024-d L2-normalised vectors. The same interface serves documents (`EmbeddingPurpose.Document`) and future queries (`EmbeddingPurpose.Query`), so Gemini can apply its `RETRIEVAL_DOCUMENT`/`RETRIEVAL_QUERY` task types. `AddEmbedding` validates `EmbeddingOptions` at startup and registers nothing when `Embedding:Enabled` is false.
+
+| Provider | Request | Notes |
+|---|---|---|
+| Ollama `bge-m3` (default) | `POST /api/embed` with `truncate: true`, `keep_alive` | Local, private, CPU-friendly. A 404 is reported as "pull the model" and not retried |
+| Gemini `gemini-embedding-001` | `POST models/gemini-embedding-001:batchEmbedContents`, `outputDimensionality: 1024` | Key sent in the `x-goog-api-key` header, never in the URL; 403 is not retried |
+
+`HttpEmbeddingModel` (shared base) splits inputs into `Embedding:BatchSize` requests, keeps input order, retries transient failures (timeouts, network errors, 429, 5xx) up to `Embedding:MaxRetries` times with exponential backoff (0.5 s, 1 s, 2 s … capped at 8 s), and rejects responses with the wrong count, wrong dimensions or non-finite values. Failures surface as `EmbeddingProviderException` with `IsTransient`, which decides whether the future worker retries later. The embedded text is `context_header + "\n\n" + text_content`; `embedded_text_hash` lets later runs skip chunks whose embedded input did not change.
+
+## 8. Database schema
 
 | Table | Key columns | Indexes |
 |---|---|---|
@@ -114,7 +125,7 @@ Migrations are `InitialSchema` and `AddPgvectorEmbeddings`. Deleting a document 
 
 pgvector: the `AddPgvectorEmbeddings` migration runs `CREATE EXTENSION IF NOT EXISTS vector` before creating the table. The API's data source registers pgvector's `vector` type (`Pgvector` package, `UseVector()`), which requires the extension to exist, so migrations run through a design-time `AppDbContext` factory on a plain connection. EF Core has no pgvector type mapping (`Pgvector.EntityFrameworkCore` targets EF Core 9), so `chunk_embeddings` is outside the EF model and accessed through `ChunkEmbeddingStore` with parameterised SQL. Embeddings are fixed at 1 024 dimensions because pgvector's HNSW index supports at most 2 000 for `vector`; Gemini requests that output size explicitly.
 
-## 8. API surface
+## 9. API surface
 
 | Method | Route | Success | Errors |
 |---|---|---|---|
@@ -133,7 +144,7 @@ pgvector: the `AddPgvectorEmbeddings` migration runs `CREATE EXTENSION IF NOT EX
 
 Errors use RFC 9457 ProblemDetails with `type`, `title`, `status`, `detail` and `traceId`. Typed exceptions (`DocumentValidationException`, `DocumentNotFoundException`, `DocumentConflictException`, queue-full) are mapped in `GlobalExceptionHandler`; unexpected exceptions return `500` without leaking details.
 
-## 9. Configuration and secrets
+## 10. Configuration and secrets
 
 | Setting | Where | Default |
 |---|---|---|
@@ -144,30 +155,35 @@ Errors use RFC 9457 ProblemDetails with `type`, `title`, `status`, `detail` and 
 | `Chunking:TargetSize`, `Chunking:MaxSize`, `Chunking:MinSize`, `Chunking:OverlapSize` (characters) | `appsettings.json` | 2000 / 2400 / 1000 / 200 |
 | `Chunking:MaxSectionPathLength`, `Chunking:EstimatedCharsPerToken` | `appsettings.json` | 480 / 4 |
 | `Cors:AllowedOrigins` | `appsettings.json` | `http://localhost:3000` |
+| `Embedding:Enabled` | `appsettings.json` / environment | `false` |
+| `Embedding:Provider`, `Embedding:Model`, `Embedding:Dimensions` | `appsettings.json` | `ollama`, `bge-m3`, `1024` |
+| `Embedding:Endpoint` | `appsettings.json` | `http://localhost:11434` (Ollama) or Google's API base |
+| `Embedding:BatchSize`, `Embedding:MaxRetries`, `Embedding:TimeoutSeconds`, `Embedding:KeepAlive` | `appsettings.json` | 32 / 3 / 120 / `10m` |
+| `Embedding:ApiKey` | user secrets / environment | none (required for Gemini) |
 | `NEXT_PUBLIC_API_BASE_URL` | frontend `.env.local` | `http://localhost:5000` |
 
-No secrets are stored in the repository. PostgreSQL credentials live in `.env` (git-ignored) for Docker Compose and in user secrets for the API.
+No secrets are stored in the repository. PostgreSQL credentials live in `.env` (git-ignored) for Docker Compose and in user secrets for the API; the Gemini key goes to user secrets too.
 
-## 10. Frontend
+## 11. Frontend
 
 The UI (`frontend/src`) is a single dashboard page composed of `HealthSection` and `DocumentsSection`. `lib/apiClient.ts` wraps `fetch` with a base URL and a typed `ApiError` that parses ProblemDetails; `lib/api.ts` and `lib/documents.ts` expose health, configuration and document calls. `DocumentsSection` provides upload with metadata, a status table with badges, polling while documents are transient, page-based text preview, paged chunk inspection, reindex and delete, each with its own error message.
 
-## 11. CI and quality gates
+## 12. CI and quality gates
 
 `.github/workflows/ci.yml` runs on every push and pull request to `main`:
 
 | Job | Steps |
 |---|---|
-| `backend` | checkout, .NET 11.0.x SDK, `dotnet build` (Release, warnings as errors), `dotnet test` (integration tests use Testcontainers PostgreSQL 16) |
+| `backend` | checkout, .NET 11.0.x SDK, `dotnet build` (Release, warnings as errors), `dotnet test` (integration tests use Testcontainers PostgreSQL 16; the live Ollama test is skipped) |
 | `frontend` | checkout, Node 22 with npm cache, `npm ci`, `npm run lint`, `npm run build` |
 
 `main` is protected and requires both jobs to pass.
 
-## 12. Known limitations and next steps
+## 13. Known limitations and next steps
 
 | Area | Current state | Next step |
 |---|---|---|
-| Embeddings | pgvector storage and store ready; no vectors yet, `Embedding` status reserved | `IEmbeddingModel` adapters (bge-m3 via Ollama, Gemini opt-in) + `Embedding` worker stage ([ADR-0002](adr/0002-vector-store-pgvector.md), [ADR-0003](adr/0003-local-first-llm.md), [ADR-0008](adr/0008-structure-aware-chunking-and-embeddings.md)) |
+| Embeddings | pgvector storage and store, bge-m3 (Ollama) and Gemini adapters with tests; no vectors written yet, `Embedding` status reserved | `Embedding` worker stage after `Chunking`, `embedded_text_hash` reuse, bulk re-embed endpoint, query embedding for search ([ADR-0002](adr/0002-vector-store-pgvector.md), [ADR-0003](adr/0003-local-first-llm.md), [ADR-0008](adr/0008-structure-aware-chunking-and-embeddings.md)) |
 | Search | No retrieval endpoints | pgvector + PostgreSQL full-text hybrid search |
 | Chunking | Structure-aware blocks with section paths; token counts estimated from characters | Exact token counts from the bge-m3 tokenizer; tune sizes once retrieval quality can be measured |
 | Encryption | Plaintext on disk and in the database | Envelope encryption for files ([ADR-0006](adr/0006-encryption-at-rest.md)) |

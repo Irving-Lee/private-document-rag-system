@@ -8,6 +8,7 @@
 | EF Core CLI | 11.0.x | `dotnet tool install --global dotnet-ef` |
 | Node.js / npm | 22+ / 10+ | |
 | Docker | any recent | runs PostgreSQL; also required by the integration tests unless you set `PRIVATERAG_TEST_CONNECTION` |
+| Ollama | 0.5+ | optional, only for the local `bge-m3` embedding model |
 
 ## 1. PostgreSQL
 
@@ -80,6 +81,50 @@ dotnet run --project backend/src/PrivateRag.Api
 
 Uploaded files are written to `storage/documents` relative to the working directory of `dotnet run` (by default `backend/src/PrivateRag.Api/storage/documents`). The folder is git-ignored.
 
+## 4. Embeddings (optional)
+
+Embedding is off by default (`Embedding:Enabled = false`), so the API starts and works without Ollama. Nothing is embedded yet until the pipeline stage lands.
+
+**Local model, `bge-m3` via Ollama** (default, private, ~1.2 GB download):
+
+```bash
+ollama pull bge-m3             # once; Ollama serves http://localhost:11434
+curl http://localhost:11434/api/tags   # check that it is running
+```
+
+Then enable it for the API:
+
+```bash
+export Embedding__Enabled=true            # Bash/macOS/Linux
+$env:Embedding__Enabled = "true"          # PowerShell
+```
+
+or set `"Embedding": { "Enabled": true }` in `appsettings.Development.json`.
+
+**Gemini `gemini-embedding-001`** (opt-in, sends document text to Google): put the key in user secrets, never in a file:
+
+```bash
+cd backend/src/PrivateRag.Api
+dotnet user-secrets set "Embedding:Provider" "gemini"
+dotnet user-secrets set "Embedding:Model" "gemini-embedding-001"
+dotnet user-secrets set "Embedding:ApiKey" "<your key>"
+export Embedding__Enabled=true
+```
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Embedding:Enabled` | `false` | turn embedding on |
+| `Embedding:Provider` | `ollama` | `ollama` or `gemini` |
+| `Embedding:Model` | `bge-m3` | model name at the provider |
+| `Embedding:Dimensions` | `1024` | must stay 1024 (pgvector column and HNSW index) |
+| `Embedding:Endpoint` | `http://localhost:11434` (Ollama) / Google's API | provider base URL |
+| `Embedding:BatchSize` | `32` | texts per request |
+| `Embedding:MaxRetries` | `3` | retries for timeouts, 429 and 5xx |
+| `Embedding:TimeoutSeconds` | `120` | per request (the first call loads the model into memory) |
+| `Embedding:KeepAlive` | `10m` | Ollama: how long the model stays loaded |
+
+Startup fails fast with a clear message when embedding is enabled but misconfigured (Gemini without `ApiKey`, unknown provider, dimensions other than 1024).
+
 ## 5. Run the frontend
 
 ```bash
@@ -98,8 +143,9 @@ dotnet test backend/PrivateRag.slnx
 
 | Project | What it covers | Needs |
 |---|---|---|
-| `PrivateRag.Application.Tests` | structure parser, chunker (overlap, surrogate pairs, whitespace), context header, page map, validator, embedding entities | nothing |
+| `PrivateRag.Application.Tests` | structure parser, chunker (overlap, surrogate pairs, whitespace), context header, page map, validator, embedding entities, embedding options | nothing |
 | `PrivateRag.Api.Tests` | `/health`, `/health/live`, configuration binding | nothing |
+| `PrivateRag.Infrastructure.Tests` | Ollama and Gemini adapters (request shape, batching, retries, error mapping, key never in URLs), DI registration | nothing; the live bge-m3 test runs only with `PRIVATERAG_OLLAMA_TEST=1` and a running Ollama |
 | `PrivateRag.IntegrationTests` | upload → process → chunks, dedupe, reindex, validation, delete; pgvector schema and `ChunkEmbeddingStore` (round trip, cosine search, constraints) | Docker (Testcontainers `pgvector/pgvector:pg16`) |
 
 If Docker cannot run containers (some CI sandboxes, WSL without nested Docker), point the integration tests at an existing database:
@@ -107,6 +153,12 @@ If Docker cannot run containers (some CI sandboxes, WSL without nested Docker), 
 ```bash
 PRIVATERAG_TEST_CONNECTION="Host=localhost;Port=5432;Database=private_rag;Username=appuser;Password=..." \
   dotnet test backend/PrivateRag.slnx
+```
+
+The live embedding test calls a real Ollama (it checks that bge-m3 returns 1024-d normalised vectors and ranks a related sentence higher):
+
+```bash
+PRIVATERAG_OLLAMA_TEST=1 dotnet test backend/tests/PrivateRag.Infrastructure.Tests
 ```
 
 Frontend:
@@ -132,3 +184,5 @@ npm run build
 | Document stuck in `Uploaded` | The worker logs show the error; documents left transient are resumed on the next API start |
 | `Quarantined` document | Encrypted PDF; decrypt it and upload again |
 | CORS error in the browser | Frontend origin missing from `Cors:AllowedOrigins` |
+| `ollama` connection refused / "pull the model" | Ollama is not running (`ollama serve`) or `bge-m3` is missing (`ollama pull bge-m3`) |
+| Embedding request times out on first use | The model is still loading; raise `Embedding:TimeoutSeconds` or warm it up with `ollama run bge-m3 --keepalive 10m "ping"` |

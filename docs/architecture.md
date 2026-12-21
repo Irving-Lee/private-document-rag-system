@@ -159,7 +159,7 @@ pgvector: the `AddPgvectorEmbeddings` migration runs `CREATE EXTENSION IF NOT EX
 | `GET` | `/health` | `200` JSON status (kept from Phase 0) | – |
 | `GET` | `/api/system/database-status` | `200` (kept from Phase 0) | – |
 | `GET` | `/api/system/embedding-status` | `200` enabled, provider, model, dimensions, batch size, reachable (null when disabled) | – |
-| `POST` | `/api/search` | `200` `{ mode, tookMs, results }` (Phase 5) | `400` invalid query or paging |
+| `POST` | `/api/search` | `200` `{ mode, notice, tookMs, results }`; keyword-only fallback when the provider is down (Phase 5) | `400` invalid query, top, doc types, tags or date range |
 | `GET` | `/api/search/config` | `200` semantic availability, limits (Phase 5) | – |
 | `POST` | `/api/admin/embeddings/reindex` | `202` with queued count | `403` non-loopback, `409` embedding disabled |
 
@@ -207,7 +207,7 @@ The UI (`frontend/src`) is a single dashboard page composed of `HealthSection` a
 | Area | Current state | Next step |
 |---|---|---|
 | Embeddings | Full pipeline: chunks embedded after `Chunking`, vectors stored in pgvector, reuse on reindex, bulk re-embed endpoint, status card | Query embedding and vector search (Phase 5) ([ADR-0002](adr/0002-vector-store-pgvector.md), [ADR-0003](adr/0003-local-first-llm.md), [ADR-0008](adr/0008-structure-aware-chunking-and-embeddings.md)) |
-| Search | Hybrid search in progress (full-text index and fusion groundwork) | `/api/search`, UI search view |
+| Search | Hybrid search API done; UI search view in progress | frontend search view |
 | Chunking | Structure-aware blocks with section paths; token counts estimated from characters | Exact token counts from the bge-m3 tokenizer; tune sizes once retrieval quality can be measured |
 | Encryption | Plaintext on disk and in the database | Envelope encryption for files ([ADR-0006](adr/0006-encryption-at-rest.md)) |
 | Auth | Single local user, no auth | Local accounts if the app is ever exposed beyond localhost |

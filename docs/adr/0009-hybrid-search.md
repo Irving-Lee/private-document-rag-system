@@ -1,6 +1,6 @@
 # ADR-0009: Hybrid search with Reciprocal Rank Fusion in PostgreSQL
 
-- Status: Accepted (2026-12-21, Phase 5)
+- Status: Accepted (2026-12-21, Phase 5); implemented and merged 2026-12-22
 - Date: 2026-12-21
 - Relates to: [ADR-0002](0002-vector-store-pgvector.md) (pgvector), [ADR-0008](0008-structure-aware-chunking-and-embeddings.md) (embeddings)
 

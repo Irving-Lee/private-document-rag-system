@@ -1,6 +1,6 @@
 # Private Document RAG System (Vault)
 
-A local-first system for ingesting private documents (leases, policies, contracts, tax letters) and answering questions over them with citations. The current release covers ingestion, page-aware text extraction, structure-aware chunking, inspection, the full embedding pipeline (bge-m3 via Ollama by default, Gemini opt-in) and is building hybrid search. Answer generation is planned next.
+A local-first system for ingesting private documents (leases, policies, contracts, tax letters) and answering questions over them with citations. The current release covers ingestion, page-aware text extraction, structure-aware chunking, inspection, the full embedding pipeline (bge-m3 via Ollama by default, Gemini opt-in) and hybrid search with filters. Answer generation is planned next.
 
 ## Status
 
@@ -13,7 +13,7 @@ A local-first system for ingesting private documents (leases, policies, contract
 | 3.1 | Architecture hardening: lifecycle, background worker, dedupe, pages, CI, docs, ADRs | Done |
 | 3.2 | Structure-aware chunking with section paths and token counts ([ADR-0008](docs/adr/0008-structure-aware-chunking-and-embeddings.md)) | Done |
 | 4 | Embeddings: pgvector storage, context headers, bge-m3/Gemini adapters, `Embedding` pipeline stage with vector reuse, bulk re-embed ([ADR-0008](docs/adr/0008-structure-aware-chunking-and-embeddings.md)) | Done |
-| 5 | Hybrid search: full-text index, vector + keyword candidates, Reciprocal Rank Fusion, filters ([ADR-0009](docs/adr/0009-hybrid-search.md)) | In progress |
+| 5 | Hybrid search: full-text index, vector + keyword candidates, Reciprocal Rank Fusion, filters, search UI, tests ([ADR-0009](docs/adr/0009-hybrid-search.md)) | Done |
 
 ## Stack
 
@@ -37,11 +37,11 @@ backend/
   src/PrivateRag.Domain          Document aggregate, pages, chunks, lifecycle rules
   src/PrivateRag.Infrastructure  EF Core, file storage, PDF/text extraction, queue, processor,
                                  embedding adapters (Ollama, Gemini), ChunkEmbeddingStore
-  tests/PrivateRag.Application.Tests      structure parser, chunker, context header, page map, validator, embedding options, lifecycle (120)
-  tests/PrivateRag.Api.Tests              health endpoints, configuration binding (5)
-  tests/PrivateRag.Infrastructure.Tests   adapters, health checks, batching, retries, embedding pipeline, registration (33)
+  tests/PrivateRag.Application.Tests      structure parser, chunker, context header, page map, validator, embedding options, RRF, snippet, search validation, lifecycle (171)
+  tests/PrivateRag.Api.Tests              health endpoints, configuration binding, search endpoints (16)
+  tests/PrivateRag.Infrastructure.Tests   adapters, health checks, batching, retries, embedding pipeline, query embedder, registration (42)
   tests/PrivateRag.TestSupport            fakes shared by the test projects (FakeEmbeddingModel)
-  tests/PrivateRag.IntegrationTests       end-to-end, pgvector storage and embedding pipeline against real PostgreSQL (17)
+  tests/PrivateRag.IntegrationTests       end-to-end, pgvector storage, embedding pipeline and hybrid search against real PostgreSQL (26)
 frontend/                        Next.js UI (src/app, src/components, src/lib)
 docs/                            architecture, setup, phase notes, adr/
 .github/workflows/ci.yml         backend + frontend CI
@@ -67,7 +67,7 @@ cd frontend
 npm ci && npm run dev         # http://localhost:3000
 ```
 
-Optional, for local embeddings: install [Ollama](https://ollama.com), run `ollama pull bge-m3` and set `Embedding__Enabled=true` before `dotnet run`. Uploaded documents are then embedded after chunking; reindexing reuses vectors of unchanged chunks. See [docs/setup.md](docs/setup.md#4-embeddings-optional).
+Optional, for local embeddings and semantic search: install [Ollama](https://ollama.com), run `ollama pull bge-m3` and set `Embedding__Enabled=true` before `dotnet run`. Uploaded documents are then embedded after chunking; reindexing reuses vectors of unchanged chunks. Without it, search still works on exact words (keyword-only mode). See [docs/setup.md](docs/setup.md#5-embeddings-optional).
 
 Tests: `dotnet test backend/PrivateRag.slnx`. Integration tests start a disposable PostgreSQL container through Testcontainers; if Docker is unavailable, set `PRIVATERAG_TEST_CONNECTION` to an existing database instead. Full instructions are in [docs/setup.md](docs/setup.md).
 
@@ -85,6 +85,8 @@ Tests: `dotnet test backend/PrivateRag.slnx`. Integration tests start a disposab
 | `GET` | `/api/documents/{id}/chunks?skip=&take=` | paged chunks with offsets, page range, section path, context header, embedded models |
 | `POST` | `/api/documents/{id}/reindex` | `202` re-queued; `409` while the document is being processed |
 | `DELETE` | `/api/documents/{id}` | `204`, removes rows and stored file |
+| `POST` | `/api/search` | JSON `query`, `top`, `docTypes`, `tags`, `documentDateFrom`, `documentDateTo` → `{ mode, notice, tookMs, results }`; keyword-only when embedding is disabled or down; `400` invalid input |
+| `GET` | `/api/search/config` | semantic availability, keyword language, max `top` |
 | `GET` | `/api/system/embedding-status` | enabled, provider, model, dimensions, reachable (no secrets) |
 | `POST` | `/api/admin/embeddings/reindex` | `202` reindex all Ready/Failed documents (loopback only); `409` if embedding is disabled |
 | `GET` | `/health/live`, `/health/ready` | liveness (process up) and readiness (database reachable) |
@@ -107,5 +109,5 @@ Documents with an identical content hash are not stored twice; the upload return
 
 - [Architecture](docs/architecture.md)
 - [Local setup and troubleshooting](docs/setup.md)
-- Phase notes: [Phase 1](docs/phase-1.md), [Phase 2](docs/phase-2.md), [Phase 3](docs/phase-3.md), [Phase 3.1](docs/phase-3-1.md), [Phase 4](docs/phase-4.md)
+- Phase notes: [Phase 1](docs/phase-1.md), [Phase 2](docs/phase-2.md), [Phase 3](docs/phase-3.md), [Phase 3.1](docs/phase-3-1.md), [Phase 4](docs/phase-4.md), [Phase 5](docs/phase-5.md)
 - Architecture decision records: [modular monolith](docs/adr/0001-modular-monolith.md), [pgvector](docs/adr/0002-vector-store-pgvector.md), [local-first LLM](docs/adr/0003-local-first-llm.md), [React UI](docs/adr/0004-ui-react-nextjs.md), [fixed-window chunking (superseded)](docs/adr/0005-chunking-strategy.md), [encryption at rest](docs/adr/0006-encryption-at-rest.md), [PDF library](docs/adr/0007-pdf-library-pdfpig.md), [structure-aware chunking and embeddings](docs/adr/0008-structure-aware-chunking-and-embeddings.md), [hybrid search](docs/adr/0009-hybrid-search.md)

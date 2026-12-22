@@ -108,7 +108,10 @@ jobs:
         run: dotnet build backend/PrivateRag.slnx --configuration Release --no-restore
 
       - name: Pull the embedding model (bge-m3)
-        run: curl -fsS --retry 5 --retry-all-errors http://localhost:11434/api/pull -H "Content-Type: application/json" -d '{"model":"bge-m3","stream":false}'
+        run: |
+          curl -fsS --retry 5 --retry-all-errors http://localhost:11434/api/pull \
+            -H "Content-Type: application/json" \
+            -d '{"model":"bge-m3","stream":false}'
 
       - name: Validate the golden set
         run: dotnet run --project backend/tests/PrivateRag.Evaluation --configuration Release --no-build -- --validate-only

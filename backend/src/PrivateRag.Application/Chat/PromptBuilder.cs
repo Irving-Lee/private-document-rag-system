@@ -126,7 +126,9 @@ public static partial class PromptBuilder
         ArgumentNullException.ThrowIfNull(sources);
 
         var text = (answer ?? string.Empty).Trim();
-        if (text.Length == 0 || string.Equals(Normalize(text), Normalize(NotFoundAnswer), StringComparison.OrdinalIgnoreCase))
+        // The system prompt asks for exactly the not-found sentence. A reply that contains it (the model often adds a remark
+        // and citations, e.g. "I could not find an answer ... The lease bans pets [1].") is a refusal: it does not answer the question.
+        if (text.Length == 0 || Normalize(text).Contains(Normalize(NotFoundAnswer), StringComparison.Ordinal))
         {
             return (NotFoundAnswer, [], false);
         }

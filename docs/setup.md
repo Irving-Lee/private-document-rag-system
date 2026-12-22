@@ -232,11 +232,29 @@ PRIVATERAG_OLLAMA_TEST=1 dotnet test backend/PrivateRag.slnx
 
 With `PRIVATERAG_TEST_CONNECTION`, the live search test uses that database (it truncates it, like the other integration tests) and `PRIVATERAG_OLLAMA_ENDPOINT` overrides the Ollama URL (default `http://localhost:11434`).
 
-## 10. Continuous integration
+## 10. Evaluation (optional)
 
-`.github/workflows/ci.yml` runs the `backend` and `frontend` jobs on every push and pull request to `main`. Both are required status checks for merging into `main`.
+The evaluation harness (Phase 8, [ADR-0012](adr/0012-rag-evaluation-harness.md)) measures retrieval, answers, refusals and follow-up rewriting over a synthetic corpus with the local models. It needs `bge-m3` (section 5), `qwen2.5:7b-instruct` for answers and the judge (section 7), and a separate, disposable database. Create it once; the user in `docker-compose.yml` is a superuser, which the runner needs to create the `vector` extension:
 
-## 11. Troubleshooting
+```bash
+docker compose exec db psql -U appuser -d private_rag -c "CREATE DATABASE private_rag_eval OWNER appuser"
+```
+
+Then, from the repository root:
+
+```bash
+dotnet run --project backend/tests/PrivateRag.Evaluation -- --validate-only
+dotnet run --project backend/tests/PrivateRag.Evaluation -- --retrieval-only --baseline samples/eval/baseline-retrieval.json
+dotnet run --project backend/tests/PrivateRag.Evaluation -- --concurrency 1 --baseline samples/eval/baseline.json
+```
+
+The first command checks the golden set against the documents (no database or models), the second takes about a minute, the third is the full run with answers and the LLM judge (44 minutes on the 6-CPU ARM machine used for the baseline, longer with parallel answers on the same machine). Every run wipes and re-ingests the `private_rag_eval` database; never point it at your main one. Exit code 1 means a regression against the baseline, 2 an invalid golden set, 3 a database or model problem. Details, options and current numbers: [phase-8.md](phase-8.md).
+
+## 11. Continuous integration
+
+`.github/workflows/ci.yml` runs the `backend`, `frontend` and `evaluation` jobs on every push and pull request to `main`. All three are required status checks for merging into `main`. The `evaluation` job pulls `bge-m3` into an `ollama/ollama` service container and runs the retrieval evaluation against `samples/eval/baseline-retrieval.json`; a change that lowers Recall or MRR beyond the tolerance fails the pull request.
+
+## 12. Troubleshooting
 
 | Symptom | Cause and fix |
 |---|---|
@@ -249,4 +267,5 @@ With `PRIVATERAG_TEST_CONNECTION`, the live search test uses that database (it t
 | CORS error in the browser | Frontend origin missing from `Cors:AllowedOrigins` |
 | `ollama` connection refused / "pull the model" | Ollama is not running (`ollama serve`) or `bge-m3` is missing (`ollama pull bge-m3`) |
 | Embedding request times out on first use | The model is still loading; raise `Embedding:TimeoutSeconds` or warm it up with `ollama run bge-m3 --keepalive 10m "ping"` |
+| Evaluation runner: `permission denied to create extension "vector"` | The evaluation database user cannot create extensions; use the `docker-compose.yml` user or `ALTER USER appuser CREATEDB SUPERUSER;` |
 | Search results say "keyword results only" | Embedding is disabled or Ollama is down; paraphrases need vectors, exact words do not |

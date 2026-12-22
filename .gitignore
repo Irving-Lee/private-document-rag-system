@@ -20,3 +20,6 @@ out/
 
 # Local document storage
 storage/
+# Evaluation runner default output when --results is omitted
+eval-results.json
+eval-results.md

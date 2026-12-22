@@ -28,11 +28,6 @@ public partial class Program
         builder.Services.AddSearch(builder.Configuration);
         builder.Services.AddChat(builder.Configuration);
 
-        builder.Services.Configure<DocumentStorageOptions>(
-            builder.Configuration.GetSection(DocumentStorageOptions.SectionName));
-        builder.Services.Configure<ChunkingOptions>(
-            builder.Configuration.GetSection(ChunkingOptions.SectionName));
-
         builder.Services.AddCors(options =>
         {
             options.AddPolicy(FrontendCorsPolicy, policy =>

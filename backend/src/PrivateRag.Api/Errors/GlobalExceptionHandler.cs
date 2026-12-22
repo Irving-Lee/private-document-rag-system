@@ -3,6 +3,7 @@ namespace PrivateRag.Api.Errors;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
 using PrivateRag.Application.Documents;
+using PrivateRag.Application.Chat;
 using PrivateRag.Application.Search;
 
 /// <summary>
@@ -34,6 +35,7 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
             DocumentNotFoundException e => (StatusCodes.Status404NotFound, "Not found", e.Message),
             DocumentConflictException e => (StatusCodes.Status409Conflict, "Conflict", e.Message),
             SearchValidationException e => (StatusCodes.Status400BadRequest, "Validation failed", e.Message),
+            ChatUnavailableException e => (StatusCodes.Status503ServiceUnavailable, "Answer model unavailable", e.Message),
             BadHttpRequestException e => (e.StatusCode, "Bad request", "The request could not be read."),
             OperationCanceledException when httpContext.RequestAborted.IsCancellationRequested
                 => (StatusCodes.Status499ClientClosedRequest, "Request cancelled", "The client closed the connection."),

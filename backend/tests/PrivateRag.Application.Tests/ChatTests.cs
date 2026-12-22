@@ -1,0 +1,281 @@
+namespace PrivateRag.Application.Tests;
+
+using PrivateRag.Application.Chat;
+using PrivateRag.Application.Search;
+using PrivateRag.TestSupport;
+
+/// <summary>Phase 6: chat options, prompt building, citation verification and the answer service.</summary>
+public sealed class ChatOptionsTests
+{
+    [Fact]
+    public void Defaults_follow_ADR_0010()
+    {
+        var options = new ChatOptions();
+
+        Assert.False(options.Enabled);
+        Assert.Equal("qwen2.5:7b-instruct", options.Model);
+        Assert.Equal(ChatOptions.DefaultEndpoint, options.ResolveEndpoint());
+        Assert.Equal(8, options.ContextTop);
+        options.Validate();
+    }
+
+    [Theory]
+    [InlineData(0, 8, 12000)]
+    [InlineData(21, 8, 12000)]
+    [InlineData(8, 11, 12000)]
+    [InlineData(8, 8, 999)]
+    public void Validate_rejects_out_of_range_values(int top, int retries, int characters)
+    {
+        var options = new ChatOptions { ContextTop = top, MaxRetries = retries, MaxContextCharacters = characters };
+
+        Assert.Throws<InvalidOperationException>(options.Validate);
+    }
+
+    [Fact]
+    public void Validate_checks_endpoint_and_model_only_when_enabled()
+    {
+        new ChatOptions { Enabled = false, Endpoint = "not a url", Model = "" }.Validate();
+
+        Assert.Throws<InvalidOperationException>(() => new ChatOptions { Enabled = true, Endpoint = "ftp://x" }.Validate());
+        Assert.Throws<InvalidOperationException>(() => new ChatOptions { Enabled = true, Model = " " }.Validate());
+    }
+
+    [Fact]
+    public void Endpoint_trailing_slash_is_trimmed()
+    {
+        Assert.Equal("http://box:11434", new ChatOptions { Endpoint = " http://box:11434/ " }.ResolveEndpoint());
+    }
+}
+
+public sealed class PromptBuilderTests
+{
+    internal static SearchResultItemDto Result(string name, string text, string? section = "Lease Agreement › Clause 4", int page = 2) =>
+        new(Guid.NewGuid(), Guid.NewGuid(), name, "Lease", ["rent"], new DateOnly(2024, 1, 1), 0, page, page, section,
+            text, text[..Math.Min(text.Length, 60)], "hybrid", 0.9, 1, null, 0.1, 0.8);
+
+    [Fact]
+    public void Select_context_numbers_sources_and_stops_at_the_budget()
+    {
+        var results = new[] { Result("a.md", new string('a', 600)), Result("b.md", new string('b', 600)), Result("c.md", " ") };
+
+        var sources = PromptBuilder.SelectContext(results, 1300);
+
+        Assert.Equal(2, sources.Count);
+        Assert.Equal([1, 2], sources.Select(s => s.Number));
+        Assert.Equal("a.md", sources[0].Result.DocumentName);
+    }
+
+    [Fact]
+    public void Select_context_keeps_the_first_source_even_if_it_is_too_large()
+    {
+        var sources = PromptBuilder.SelectContext([Result("a.md", new string('a', 5000)), Result("b.md", "short")], 1000);
+
+        Assert.Single(sources);
+    }
+
+    [Fact]
+    public void User_message_lists_numbered_sources_and_strips_heading_hashes()
+    {
+        var sources = PromptBuilder.SelectContext([Result("lease.md", "# Clause 4 Rent\nThe monthly rent is 2,400.")], 12000);
+
+        var message = PromptBuilder.BuildUserMessage("What is the rent?", sources);
+
+        Assert.StartsWith("Sources:", message);
+        Assert.Contains("[1] lease.md (Lease, p. 2, Lease Agreement › Clause 4)\nClause 4 Rent\nThe monthly rent is 2,400.", message);
+        Assert.Contains("Question: What is the rent?", message);
+    }
+
+    [Fact]
+    public void Answer_with_real_citations_is_kept_and_renumbered_in_order_of_appearance()
+    {
+        var sources = PromptBuilder.SelectContext([Result("a.md", "alpha rent text"), Result("b.md", "beta deposit text")], 12000);
+
+        var (answer, cited, found) = PromptBuilder.ProcessAnswer("The deposit is [2] and the rent is [ 1 ].", sources);
+
+        Assert.True(found);
+        Assert.Equal("The deposit is [1] and the rent is [2].", answer);
+        Assert.Equal(["b.md", "a.md"], cited.Select(c => c.DocumentName));
+        Assert.Equal([1, 2], cited.Select(c => c.Number));
+    }
+
+    [Fact]
+    public void Invented_citations_are_removed()
+    {
+        var sources = PromptBuilder.SelectContext([Result("a.md", "alpha rent text")], 12000);
+
+        var (answer, cited, _) = PromptBuilder.ProcessAnswer("The rent is $2,400 [1] and pets are banned [9].", sources);
+
+        Assert.Equal("The rent is $2,400 [1] and pets are banned .", answer);
+        Assert.Single(cited);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData(PromptBuilder.NotFoundAnswer)]
+    [InlineData("I could not find an answer to this question in your documents")]
+    public void NotFound_reply_means_not_found_without_sources(string reply)
+    {
+        var sources = PromptBuilder.SelectContext([Result("a.md", "alpha")], 12000);
+
+        var (answer, cited, found) = PromptBuilder.ProcessAnswer(reply, sources);
+
+        Assert.False(found);
+        Assert.Empty(cited);
+        Assert.Equal(PromptBuilder.NotFoundAnswer, answer);
+    }
+}
+
+public sealed class AnswerServiceTests
+{
+    private readonly FakeSearchService _search = new();
+    private readonly FakeChatModel _model = new();
+
+    private AnswerService Create(bool enabled = true, int contextTop = 8, int maxChars = 12000, bool withModel = true) =>
+        new(_search, withModel ? [_model] : [], new ChatOptions { Enabled = enabled, ContextTop = contextTop, MaxContextCharacters = maxChars });
+
+    private static SearchResultItemDto Lease(string name = "lease.md") =>
+        PromptBuilderTests.Result(name, "Clause 4 Rent\nThe monthly rent is 2,400 dollars, due on the first.");
+
+    [Fact]
+    public async Task Ask_returns_answer_with_verified_citations_and_search_mode()
+    {
+        _search.Response = new SearchResponseDto("keyword", "Semantic search is unavailable; keyword only.", 3, [Lease(), PromptBuilderTests.Result("policy.md", "Remote work is allowed two days a week.")]);
+        _model.Answer = _ => "The rent is $2,400 per month, due on the first [1].";
+
+        var response = await Create().AskAsync(new AnswerRequest("What is the monthly rent?"));
+
+        Assert.True(response.Found);
+        Assert.Equal("fake-chat", response.Model);
+        Assert.Equal("keyword", response.SearchMode);
+        Assert.Equal("Semantic search is unavailable; keyword only.", response.Notice);
+        var source = Assert.Single(response.Sources);
+        Assert.Equal(1, source.Number);
+        Assert.Equal("lease.md", source.DocumentName);
+        Assert.Equal("Lease Agreement › Clause 4", source.SectionPath);
+        Assert.Equal(2, source.PageStart);
+
+        // Prompt: system rules first, then the numbered source and the question.
+        var prompt = Assert.Single(_model.Calls);
+        Assert.Equal(ChatRoles.System, prompt[0].Role);
+        Assert.Contains("[1] lease.md", prompt[1].Content);
+        Assert.Contains("[2] policy.md", prompt[1].Content); // both fit the budget; only cited ones come back
+        Assert.Equal(8, _search.Requests.Single().Top); // default top = ContextTop
+    }
+
+    [Fact]
+    public async Task No_results_skips_the_model_and_answers_not_found()
+    {
+        _search.Response = new SearchResponseDto("hybrid", null, 1, []);
+
+        var response = await Create().AskAsync(new AnswerRequest("What is the Wi-Fi password?"));
+
+        Assert.False(response.Found);
+        Assert.Empty(response.Sources);
+        Assert.Equal(AnswerService.NoResultsNotice, response.Notice);
+        Assert.Equal(0, _model.CallCount);
+    }
+
+    [Fact]
+    public async Task Model_not_found_reply_gives_not_found_and_no_sources()
+    {
+        _search.Response = new SearchResponseDto("hybrid", null, 1, [Lease()]);
+
+        var response = await Create().AskAsync(new AnswerRequest("What is the Wi-Fi password?"));
+
+        Assert.False(response.Found);
+        Assert.Empty(response.Sources);
+        Assert.Equal(AnswerService.NoResultsNotice, response.Notice);
+        Assert.Equal(1, _model.CallCount);
+    }
+
+    [Fact]
+    public async Task Disabled_chat_throws_unavailable_without_searching()
+    {
+        var exception = await Assert.ThrowsAsync<ChatUnavailableException>(
+            () => Create(enabled: false).AskAsync(new AnswerRequest("question?")));
+
+        Assert.Equal(AnswerService.DisabledMessage, exception.Message);
+        Assert.Empty(_search.Requests);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task Empty_question_is_a_validation_error(string? question)
+    {
+        await Assert.ThrowsAsync<SearchValidationException>(() => Create().AskAsync(new AnswerRequest(question)));
+        Assert.Empty(_search.Requests);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(9)]
+    public async Task Top_outside_context_top_is_a_validation_error(int top)
+    {
+        await Assert.ThrowsAsync<SearchValidationException>(() => Create(contextTop: 8).AskAsync(new AnswerRequest("q?", top)));
+        Assert.Empty(_search.Requests);
+    }
+
+    [Fact]
+    public async Task Provider_failure_becomes_chat_unavailable()
+    {
+        _search.Response = new SearchResponseDto("hybrid", null, 1, [Lease()]);
+        _model.FailWith = new HttpRequestException("connection refused");
+
+        var exception = await Assert.ThrowsAsync<ChatUnavailableException>(() => Create().AskAsync(new AnswerRequest("rent?")));
+
+        Assert.DoesNotContain("connection refused", exception.Message);
+        Assert.IsType<HttpRequestException>(exception.InnerException);
+    }
+
+    [Fact]
+    public async Task Stream_yields_deltas_that_join_to_the_final_answer_and_then_done()
+    {
+        _search.Response = new SearchResponseDto("hybrid", null, 1, [Lease()]);
+        _model.Answer = _ => "The rent is $2,400 per month, due on the first [1].";
+
+        var events = new List<AnswerStreamEvent>();
+        await foreach (var streamEvent in Create().StreamAsync(new AnswerRequest("rent?")))
+        {
+            events.Add(streamEvent);
+        }
+
+        var done = Assert.IsType<AnswerStreamEvent.Done>(events[^1]);
+        var text = string.Concat(events.OfType<AnswerStreamEvent.Delta>().Select(d => d.Text));
+        Assert.Equal(done.Response.Answer, text);
+        Assert.Equal("The rent is $2,400 per month, due on the first [1].", text);
+        Assert.True(done.Response.Found);
+        Assert.Single(done.Response.Sources);
+        Assert.True(events.Count > 2); // really streamed in pieces
+    }
+
+    [Fact]
+    public async Task Stream_without_results_yields_done_only()
+    {
+        _search.Response = new SearchResponseDto("hybrid", null, 1, []);
+
+        var events = new List<AnswerStreamEvent>();
+        await foreach (var streamEvent in Create().StreamAsync(new AnswerRequest("rent?")))
+        {
+            events.Add(streamEvent);
+        }
+
+        Assert.False(Assert.IsType<AnswerStreamEvent.Done>(Assert.Single(events)).Response.Found);
+        Assert.Equal(0, _model.CallCount);
+    }
+
+    private sealed class FakeSearchService : ISearchService
+    {
+        public List<SearchRequest> Requests { get; } = [];
+
+        public SearchResponseDto Response { get; set; } = new("hybrid", null, 0, []);
+
+        public Task<SearchResponseDto> SearchAsync(SearchRequest request, CancellationToken cancellationToken = default)
+        {
+            Requests.Add(request);
+            return Task.FromResult(Response);
+        }
+    }
+}

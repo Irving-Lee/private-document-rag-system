@@ -111,29 +111,32 @@ public sealed class AnswerService : IAnswerService
         yield return new AnswerStreamEvent.Done(Finish(answer.ToString(), sources, searchMode, notice, model.ModelId, stopwatch));
     }
 
-    private async Task<(SearchRequest Request, IReadOnlyList<PromptSource> Sources, string SearchMode, string? Notice)> PrepareAsync(
-        AnswerRequest request,
-        CancellationToken cancellationToken)
+    /// <summary>Shared by the stateless and the conversation service: question and top limits.</summary>
+    public static (string Question, int Top) ValidateRequest(AnswerRequest? request, ChatOptions options)
     {
-        if (request is null)
-        {
-            throw new SearchValidationException("A question is required.");
-        }
-
-        if (string.IsNullOrWhiteSpace(request.Question))
+        ArgumentNullException.ThrowIfNull(options);
+        if (request is null || string.IsNullOrWhiteSpace(request.Question))
         {
             throw new SearchValidationException("The question is required.");
         }
 
-        RequireModel();
-
-        var top = request.Top ?? _options.ContextTop;
-        if (top < 1 || top > _options.ContextTop)
+        var top = request.Top ?? options.ContextTop;
+        if (top < 1 || top > options.ContextTop)
         {
-            throw new SearchValidationException($"top must be between 1 and {_options.ContextTop}.");
+            throw new SearchValidationException($"top must be between 1 and {options.ContextTop}.");
         }
 
-        var searchRequest = request.ToSearchRequest(top);
+        return (request.Question.Trim(), top);
+    }
+
+    private async Task<(SearchRequest Request, IReadOnlyList<PromptSource> Sources, string SearchMode, string? Notice)> PrepareAsync(
+        AnswerRequest request,
+        CancellationToken cancellationToken)
+    {
+        var (question, top) = ValidateRequest(request, _options);
+        RequireModel();
+
+        var searchRequest = new SearchRequest(question, top, request.DocTypes, request.Tags, request.DocumentDateFrom, request.DocumentDateTo);
         var search = await _search.SearchAsync(searchRequest, cancellationToken);
         var sources = PromptBuilder.SelectContext(search.Results, _options.MaxContextCharacters);
         return (searchRequest, sources, search.Mode, sources.Count == 0 ? NoResultsNotice : search.Notice);

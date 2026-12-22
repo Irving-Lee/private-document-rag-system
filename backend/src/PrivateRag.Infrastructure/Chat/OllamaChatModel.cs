@@ -47,7 +47,7 @@ public sealed class OllamaChatModel : IChatModel
 
     private Uri ChatUri => new(_options.ResolveEndpoint() + "/api/chat");
 
-    public async Task<string> CompleteAsync(IReadOnlyList<ChatMessage> messages, CancellationToken cancellationToken = default)
+    public async Task<string> CompleteAsync(IReadOnlyList<ChatMessage> messages, CancellationToken cancellationToken = default, double? temperature = null)
     {
         for (var retry = 0; ; retry++)
         {
@@ -59,7 +59,7 @@ public sealed class OllamaChatModel : IChatModel
                     messages.Select(m => new OllamaMessage(m.Role, m.Content)).ToList(),
                     Stream: false,
                     KeepAlive: _options.KeepAlive,
-                    Options: new OllamaGenerationOptions(_options.Temperature));
+                    Options: new OllamaGenerationOptions(temperature ?? _options.Temperature));
 
                 using var response = await SendAsync(request, HttpCompletionOption.ResponseContentRead, cancellationToken);
                 var body = await response.Content.ReadAsStringAsync(cancellationToken);

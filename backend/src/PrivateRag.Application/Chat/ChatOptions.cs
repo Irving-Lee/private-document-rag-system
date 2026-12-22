@@ -32,6 +32,24 @@ public sealed class ChatOptions
     /// <summary>Character budget for the numbered sources in the prompt.</summary>
     public int MaxContextCharacters { get; set; } = 12000;
 
+    /// <summary>Conversations: how many earlier messages (user + assistant) the answer model sees.</summary>
+    public int HistoryMessages { get; set; } = 6;
+
+    /// <summary>Conversations: character budget for those earlier messages.</summary>
+    public int MaxHistoryCharacters { get; set; } = 4000;
+
+    /// <summary>Conversations: rewrite follow-ups into standalone search questions (ADR-0011).</summary>
+    public bool RewriteFollowUps { get; set; } = true;
+
+    /// <summary>Conversations: timeout of one rewrite call; a failure falls back to a joined query.</summary>
+    public int RewriteTimeoutSeconds { get; set; } = 30;
+
+    /// <summary>Conversations: earlier messages shown to the rewriter (mainly the last turn).</summary>
+    public int RewriteHistoryMessages { get; set; } = 4;
+
+    /// <summary>Conversations: refuse more messages after this many (409).</summary>
+    public int MaxMessagesPerConversation { get; set; } = 200;
+
     public string ResolveEndpoint() => string.IsNullOrWhiteSpace(Endpoint) ? DefaultEndpoint : Endpoint.Trim().TrimEnd('/');
 
     public void Validate()
@@ -59,6 +77,31 @@ public sealed class ChatOptions
         if (MaxContextCharacters is < 1000 or > 100000)
         {
             throw new InvalidOperationException("Chat max context characters must be between 1000 and 100000.");
+        }
+
+        if (HistoryMessages is < 0 or > 40)
+        {
+            throw new InvalidOperationException("Chat history messages must be between 0 and 40.");
+        }
+
+        if (MaxHistoryCharacters is < 500 or > 40000)
+        {
+            throw new InvalidOperationException("Chat max history characters must be between 500 and 40000.");
+        }
+
+        if (RewriteTimeoutSeconds is < 1 or > 300)
+        {
+            throw new InvalidOperationException("Chat rewrite timeout must be between 1 and 300 seconds.");
+        }
+
+        if (RewriteHistoryMessages is < 0 or > 20)
+        {
+            throw new InvalidOperationException("Chat rewrite history messages must be between 0 and 20.");
+        }
+
+        if (MaxMessagesPerConversation is < 10 or > 2000)
+        {
+            throw new InvalidOperationException("Chat max messages per conversation must be between 10 and 2000.");
         }
 
         if (!Enabled)

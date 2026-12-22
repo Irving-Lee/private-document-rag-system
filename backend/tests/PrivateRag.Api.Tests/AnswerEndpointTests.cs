@@ -37,7 +37,7 @@ public sealed class AnswerEndpointTests
 
         public Exception? FailWith { get; set; }
 
-        public Task<string> CompleteAsync(IReadOnlyList<ChatMessage> messages, CancellationToken cancellationToken = default) =>
+        public Task<string> CompleteAsync(IReadOnlyList<ChatMessage> messages, CancellationToken cancellationToken = default, double? temperature = null) =>
             FailWith is null ? Task.FromResult("The rent is 2,400 per month, due on the first [1].") : throw FailWith;
 
         public async IAsyncEnumerable<string> StreamAsync(

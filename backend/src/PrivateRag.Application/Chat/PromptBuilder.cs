@@ -20,7 +20,8 @@ public static partial class PromptBuilder
         "2. Support every statement with source markers such as [1] or [2][3].\n" +
         "3. If the sources do not answer the question, reply exactly: " + NotFoundAnswer + "\n" +
         "4. Be concise: at most 150 words. Copy amounts, dates, names and clause numbers exactly.\n" +
-        "5. Never invent source numbers that are not listed.";
+        "5. Never invent source numbers that are not listed.\n" +
+        "6. Earlier answers in this conversation are context only: base every statement on the current numbered sources and cite them.";
 
     [GeneratedRegex(@"\[\s*(\d{1,3})\s*\]")]
     private static partial Regex MarkerPattern();
@@ -53,6 +54,37 @@ public static partial class PromptBuilder
         }
 
         return sources;
+    }
+
+    /// <summary>
+    /// The conversation so far as model messages (ADR-0011, D3): the last
+    /// <paramref name="maxMessages"/>, dropping the oldest until the total fits
+    /// <paramref name="maxCharacters"/>; [n] markers are stripped from assistant answers.
+    /// </summary>
+    public static IReadOnlyList<ChatMessage> HistoryMessages(
+        IReadOnlyList<ChatMessage> history,
+        int maxMessages,
+        int maxCharacters)
+    {
+        ArgumentNullException.ThrowIfNull(history);
+        if (maxMessages <= 0 || history.Count == 0)
+        {
+            return [];
+        }
+
+        var recent = history
+            .Skip(Math.Max(0, history.Count - maxMessages))
+            .Select(m => new ChatMessage(m.Role, m.Role == ChatRoles.Assistant ? QueryRewriter.StripMarkers(m.Content) : m.Content))
+            .ToList();
+
+        var total = recent.Sum(m => m.Content.Length);
+        while (recent.Count > 1 && total > maxCharacters)
+        {
+            total -= recent[0].Content.Length;
+            recent.RemoveAt(0);
+        }
+
+        return recent;
     }
 
     public static string BuildUserMessage(string question, IReadOnlyList<PromptSource> sources)

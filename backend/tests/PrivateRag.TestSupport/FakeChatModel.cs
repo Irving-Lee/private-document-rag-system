@@ -21,6 +21,9 @@ public sealed class FakeChatModel : IChatModel
     /// <summary>Answer for <see cref="CheckHealthAsync"/>.</summary>
     public bool Reachable { get; set; } = true;
 
+    /// <summary>Artificial delay per call, cancelled by the caller's token (timeouts, Stop).</summary>
+    public TimeSpan Delay { get; set; }
+
     /// <summary>Streamed pieces are this many characters long (splits words on purpose).</summary>
     public int ChunkSize { get; set; } = 7;
 
@@ -37,16 +40,25 @@ public sealed class FakeChatModel : IChatModel
 
     public int CallCount => Calls.Count;
 
-    public Task<string> CompleteAsync(IReadOnlyList<ChatMessage> messages, CancellationToken cancellationToken = default)
+    /// <summary>Temperatures passed to <see cref="CompleteAsync"/> (null = default).</summary>
+    public List<double?> Temperatures { get; } = [];
+
+    public async Task<string> CompleteAsync(IReadOnlyList<ChatMessage> messages, CancellationToken cancellationToken = default, double? temperature = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         Record(messages);
+        Temperatures.Add(temperature);
+        if (Delay > TimeSpan.Zero)
+        {
+            await Task.Delay(Delay, cancellationToken);
+        }
+
         if (FailWith is not null)
         {
             throw FailWith;
         }
 
-        return Task.FromResult(Reply(messages));
+        return Reply(messages);
     }
 
     public async IAsyncEnumerable<string> StreamAsync(

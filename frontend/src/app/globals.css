@@ -480,6 +480,21 @@ input[type="file"] {
   font-weight: 600;
 }
 
+.document-warning {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px solid #f5c97a;
+  border-radius: 8px;
+  background: #fff8e6;
+  color: var(--warning);
+}
+
+p.document-warning.compact {
+  margin: 6px 0 0;
+  padding: 4px 8px;
+  font-size: 0.85rem;
+}
+
 .search-result-list {
   display: grid;
   gap: 12px;

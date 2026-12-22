@@ -11,7 +11,10 @@
     { "file": "tax-assessment-2023.pdf", "docType": "Tax", "tags": ["eval", "tax"], "documentDate": "2024-04-15" },
     { "file": "privacy-policy.md", "docType": "Other", "tags": ["eval", "web"], "documentDate": "2025-05-01" },
     { "file": "service-agreement.md", "docType": "Contract", "tags": ["eval", "internet"], "documentDate": "2024-02-20" },
-    { "file": "medical-letter.md", "docType": "Medical", "tags": ["eval", "health"], "documentDate": "2024-10-03" }
+    { "file": "medical-letter.md", "docType": "Medical", "tags": ["eval", "health"], "documentDate": "2024-10-03" },
+    { "file": "scanned-rent-notice.pdf", "docType": "Lease", "tags": ["eval", "ocr", "housing"], "documentDate": "2025-05-02" },
+    { "file": "premium-table.pdf", "docType": "Insurance", "tags": ["eval", "table", "insurance"], "documentDate": "2025-03-01" },
+    { "file": "fleet-table.png", "docType": "Insurance", "tags": ["eval", "table", "fleet"], "documentDate": "2025-01-05" }
   ],
   "items": [
     { "id": "lease-rent", "type": "answerable", "category": "amounts", "question": "What is the monthly rent for the apartment?",
@@ -187,6 +190,33 @@
       "history": [ { "question": "Do I get a car while mine is repaired?", "expected": { "document": "car-insurance.md", "evidence": ["courtesy car"], "answer": [] } } ],
       "question": "How long do I get it?",
       "expectedRewrite": ["courtesy|car|days|long"],
-      "expected": { "document": "car-insurance.md", "evidence": ["maximum of 10 days"], "answer": ["10 days"] } }
+      "expected": { "document": "car-insurance.md", "evidence": ["maximum of 10 days"], "answer": ["10 days"] } },
+    { "id": "ocr-rent-amount", "type": "answerable", "category": "ocr", "question": "What is the monthly rent after the increase in the scanned rent notice?",
+      "expected": { "document": "scanned-rent-notice.pdf", "evidence": ["increases to 1,538 euro"], "answer": ["1,538"] } },
+    { "id": "ocr-rent-start", "type": "answerable", "category": "ocr", "question": "When does the rent increase in the scanned rent notice start?",
+      "expected": { "document": "scanned-rent-notice.pdf", "evidence": ["From 1 July 2025"], "answer": ["1 july 2025"] } },
+    { "id": "ocr-late-fee", "type": "answerable", "category": "ocr", "question": "What late payment fee applies if I pay the rent late?",
+      "expected": { "document": "scanned-rent-notice.pdf", "evidence": ["late payment fee of 25 euro"], "answer": ["25"] } },
+    { "id": "ocr-no-extra-deposit", "type": "answerable", "category": "ocr", "question": "Does the scanned rent notice ask for an extra deposit?",
+      "expected": { "document": "scanned-rent-notice.pdf", "evidence": ["No extra deposit is needed"], "answer": ["no|not"] } },
+    { "id": "fu-ocr-rent-start", "type": "follow-up", "category": "follow-up",
+      "history": [ { "question": "What is the new monthly rent in the rent notice?", "expected": { "document": "scanned-rent-notice.pdf", "evidence": ["increases to 1,538 euro"], "answer": ["1,538"] } } ],
+      "question": "And when does that start?",
+      "expectedRewrite": ["1 july 2025|july|start"],
+      "expected": { "document": "scanned-rent-notice.pdf", "evidence": ["From 1 July 2025"], "answer": ["1 july 2025"] } },
+    { "id": "no-forklift", "type": "unanswerable", "category": "refusal", "question": "What is the license plate of the forklift?", "absent": ["forklift"] },
+
+    { "id": "table-bicycle-premium", "type": "answerable", "category": "table", "question": "What is the monthly premium for the bicycle theft cover?",
+      "expected": { "document": "premium-table.pdf", "evidence": ["Bicycle theft | Theft outside the home | 100 euro | 6.80 euro"], "answer": ["6.80"] } },
+    { "id": "table-travel-excess", "type": "answerable", "category": "table", "question": "What is the excess for the travel baggage cover?",
+      "expected": { "document": "premium-table.pdf", "evidence": ["Travel baggage | Baggage up to 3,000 euro | 75 euro"], "answer": ["75"] } },
+    { "id": "table-excess-100", "type": "answerable", "category": "table", "question": "Which extra cover in the premium table has an excess of 100 euro?",
+      "expected": { "document": "premium-table.pdf", "evidence": ["Bicycle theft | Theft outside the home | 100 euro"], "answer": ["bicycle"] } },
+    { "id": "table-fleet-van2", "type": "answerable", "category": "table", "question": "What is the annual insurance premium for Van 2 in the fleet schedule?",
+      "expected": { "document": "fleet-table.png", "evidence": ["Van 2 | X-102-TS | 845 euro"], "answer": ["845"] } },
+    { "id": "table-fleet-car3-plate", "type": "answerable", "category": "table", "question": "What is the plate of Car 3 in the fleet insurance schedule?",
+      "expected": { "document": "fleet-table.png", "evidence": ["Car 3 | X-103-TS"], "answer": ["X-103-TS"] } },
+    { "id": "table-fleet-plate-van1", "type": "answerable", "category": "table", "question": "Which vehicle in the fleet schedule has the plate X-101-TS?",
+      "expected": { "document": "fleet-table.png", "evidence": ["Van 1 | X-101-TS"], "answer": ["van 1"] } }
   ]
 }

@@ -12,17 +12,20 @@ public sealed class SystemController : ControllerBase
 {
     private readonly IDatabaseStatusService _databaseStatusService;
     private readonly IEmbeddingStatusService _embeddingStatusService;
+    private readonly IOcrStatusService _ocrStatusService;
     private readonly ChatOptions _chatOptions;
     private readonly IChatModel? _chatModel;
 
     public SystemController(
         IDatabaseStatusService databaseStatusService,
         IEmbeddingStatusService embeddingStatusService,
+        IOcrStatusService ocrStatusService,
         ChatOptions chatOptions,
         IEnumerable<IChatModel> chatModels)
     {
         _databaseStatusService = databaseStatusService;
         _embeddingStatusService = embeddingStatusService;
+        _ocrStatusService = ocrStatusService;
         _chatOptions = chatOptions;
         _chatModel = chatModels.SingleOrDefault();
     }
@@ -40,6 +43,15 @@ public sealed class SystemController : ControllerBase
     public async Task<ActionResult<EmbeddingStatusDto>> GetEmbeddingStatus(CancellationToken cancellationToken)
     {
         var result = await _embeddingStatusService.GetStatusAsync(cancellationToken);
+        return Ok(result);
+    }
+
+    /// <summary>OCR configuration and a live check of the Tesseract tool (ADR-0013). Never includes paths.</summary>
+    [HttpGet("ocr-status")]
+    [ProducesResponseType(typeof(OcrStatusDto), StatusCodes.Status200OK)]
+    public async Task<ActionResult<OcrStatusDto>> GetOcrStatus(CancellationToken cancellationToken)
+    {
+        var result = await _ocrStatusService.GetStatusAsync(cancellationToken);
         return Ok(result);
     }
 

@@ -43,6 +43,8 @@ export type DocumentSummary = {
   chunkCount: number;
   embeddedChunkCount: number;
   embeddingModel: string | null;
+  /** Ingestion warning, e.g. low OCR confidence (ADR-0013). */
+  warning: string | null;
 };
 
 export type DocumentPage = {
@@ -57,6 +59,7 @@ export type DocumentContent = {
   originalFileName: string;
   status: DocumentStatus;
   errorMessage: string | null;
+  warning: string | null;
   pages: DocumentPage[];
 };
 

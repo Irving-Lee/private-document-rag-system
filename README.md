@@ -17,6 +17,7 @@ A local-first system for ingesting private documents (leases, policies, contract
 | 6 | Answers with citations: local Ollama model (qwen2.5:7b-instruct), verified `[n]` citations, SSE streaming, Ask UI ([ADR-0010](docs/adr/0010-answers-with-verified-citations.md)) | Done |
 | 7 | Follow-up conversations: PostgreSQL conversation store, query rewriting with fallback, history-aware prompt, Chat UI ([ADR-0011](docs/adr/0011-follow-up-conversations.md)) | Done |
 | 8 | RAG evaluation harness: synthetic corpus, 73-item golden set, metrics and LLM judge, console runner, CI retrieval gate ([ADR-0012](docs/adr/0012-rag-evaluation-harness.md)) | Done |
+| 9 | OCR and tables: local Tesseract for scanned PDFs and images, per-page confidence and a low-confidence warning, layout-based Markdown tables, 85-item golden set ([ADR-0013](docs/adr/0013-ocr-and-table-extraction.md)) | Done |
 
 ## Stack
 
@@ -83,10 +84,10 @@ Tests: `dotnet test backend/PrivateRag.slnx`. Retrieval quality: `dotnet run --p
 | Method | Route | Result |
 |---|---|---|
 | `POST` | `/api/documents` | multipart `file`, `docType`, `tags`, `documentDate` → `202` accepted, `200` if the identical file already exists, `400` validation |
-| `GET` | `/api/documents` | list with status, type, tags, pages, chunk/embedded counts, embedding model, error message |
+| `GET` | `/api/documents` | list with status, type, tags, pages, chunk/embedded counts, embedding model, error message, `warning` (e.g. low OCR confidence) |
 | `GET` | `/api/documents/config` | allowed extensions, size and name limits, document types |
 | `GET` | `/api/documents/{id}` | one document (`404` if missing) |
-| `GET` | `/api/documents/{id}/content` | per-page extracted text |
+| `GET` | `/api/documents/{id}/content` | per-page extracted text, extraction method (`Text`/`Ocr`) and OCR confidence |
 | `GET` | `/api/documents/{id}/chunks?skip=&take=` | paged chunks with offsets, page range, section path, context header, embedded models |
 | `POST` | `/api/documents/{id}/reindex` | `202` re-queued; `409` while the document is being processed |
 | `DELETE` | `/api/documents/{id}` | `204`, removes rows and stored file |
@@ -99,6 +100,7 @@ Tests: `dotnet test backend/PrivateRag.slnx`. Retrieval quality: `dotnet run --p
 | `POST` | `/api/conversations/{id}/ask` | JSON `question` + filters → `{ conversationId, title, notice, question, answer }`; follow-ups are rewritten for search; `400`, `404`, `409` full, `503` model down |
 | `POST` | `/api/conversations/{id}/stream` | same input, `text/event-stream` events `meta` (`searchQuery`, `rewritten`, `fallback`), `delta`, `done`, `error` |
 | `GET` | `/api/system/embedding-status` | enabled, provider, model, dimensions, reachable (no secrets) |
+| `GET` | `/api/system/ocr-status` | OCR enabled, Tesseract available, version, languages (no paths) |
 | `POST` | `/api/admin/embeddings/reindex` | `202` reindex all Ready/Failed documents (loopback only); `409` if embedding is disabled |
 | `GET` | `/health/live`, `/health/ready` | liveness (process up) and readiness (database reachable) |
 
@@ -112,7 +114,7 @@ Uploaded → Extracting → Chunking → Embedding → Ready
 The Embedding step is skipped when Embedding:Enabled is false; Ready then means "chunked".
 ```
 
-Upload stores the file and a SHA-256 hash, then returns `202` immediately. A background worker (`IngestionWorker`, backed by an in-memory channel) extracts text page by page, persists `document_pages`, chunks the combined text and marks the document `Ready`. Interrupted documents are resumed when the API starts. The frontend polls while any document is in a transient status.
+Upload stores the file and a SHA-256 hash, then returns `202` immediately. A background worker (`IngestionWorker`, backed by an in-memory channel) extracts text page by page (pages without a text layer and image files go through local OCR), persists `document_pages`, chunks the combined text and marks the document `Ready`; poorly recognised OCR pages set a warning. Interrupted documents are resumed when the API starts. The frontend polls while any document is in a transient status.
 
 Documents with an identical content hash are not stored twice; the upload returns `200` with the existing document.
 
@@ -120,8 +122,9 @@ Documents with an identical content hash are not stored twice; the upload return
 
 - [Architecture](docs/architecture.md)
 - [Local setup and troubleshooting](docs/setup.md)
-- Phase notes: [Phase 1](docs/phase-1.md), [Phase 2](docs/phase-2.md), [Phase 3](docs/phase-3.md), [Phase 3.1](docs/phase-3-1.md), [Phase 4](docs/phase-4.md), [Phase 5](docs/phase-5.md), [Phase 6](docs/phase-6.md), [Phase 7](docs/phase-7.md), [Phase 8](docs/phase-8.md)
+- Phase notes: [Phase 1](docs/phase-1.md), [Phase 2](docs/phase-2.md), [Phase 3](docs/phase-3.md), [Phase 3.1](docs/phase-3-1.md), [Phase 4](docs/phase-4.md), [Phase 5](docs/phase-5.md), [Phase 6](docs/phase-6.md), [Phase 7](docs/phase-7.md), [Phase 8](docs/phase-8.md), [Phase 9](docs/phase-9.md)
 - Answers with citations: [ADR-0010](docs/adr/0010-answers-with-verified-citations.md)
 - Follow-up conversations: [ADR-0011](docs/adr/0011-follow-up-conversations.md)
+- OCR and tables: [ADR-0013](docs/adr/0013-ocr-and-table-extraction.md)
 - Evaluation harness: [ADR-0012](docs/adr/0012-rag-evaluation-harness.md)
 - Architecture decision records: [modular monolith](docs/adr/0001-modular-monolith.md), [pgvector](docs/adr/0002-vector-store-pgvector.md), [local-first LLM](docs/adr/0003-local-first-llm.md), [React UI](docs/adr/0004-ui-react-nextjs.md), [fixed-window chunking (superseded)](docs/adr/0005-chunking-strategy.md), [encryption at rest](docs/adr/0006-encryption-at-rest.md), [PDF library](docs/adr/0007-pdf-library-pdfpig.md), [structure-aware chunking and embeddings](docs/adr/0008-structure-aware-chunking-and-embeddings.md), [hybrid search](docs/adr/0009-hybrid-search.md), [answers with citations](docs/adr/0010-answers-with-verified-citations.md), [follow-up conversations](docs/adr/0011-follow-up-conversations.md), [evaluation harness](docs/adr/0012-rag-evaluation-harness.md)

@@ -172,6 +172,7 @@ public sealed class DocumentService : IDocumentService
             document.OriginalFileName,
             document.Status.ToString(),
             document.ErrorMessage,
+            document.Warning,
             pages);
     }
 
@@ -276,13 +277,16 @@ public sealed class DocumentService : IDocumentService
         document.ProcessedAtUtc,
         document.ChunkCount,
         document.EmbeddedChunkCount,
-        document.EmbeddingModelId);
+        document.EmbeddingModelId,
+        document.Warning);
 
     private static string ResolveContentType(string extension) => extension switch
     {
         ".txt" => "text/plain",
         ".md" => "text/markdown",
         ".pdf" => "application/pdf",
+        ".png" => "image/png",
+        ".jpg" or ".jpeg" => "image/jpeg",
         _ => "application/octet-stream"
     };
 }

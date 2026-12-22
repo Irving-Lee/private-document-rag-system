@@ -21,8 +21,8 @@ flowchart LR
 | Project | Depends on | Contains |
 |---|---|---|
 | `PrivateRag.Domain` | – | `Document` aggregate, `DocumentPage`, `DocumentChunk`, `DocumentStatus`, `DocumentType`, `ExtractionMethod` |
-| `PrivateRag.Application` | Domain | `IDocumentService`, `IIngestionQueue`, `IDocumentProcessor`, `ITextExtractor`, `IFileStorage`, `IDocumentChunkQueryService`, DTOs, `DocumentValidator`, `StructureParser`, `TextChunker`, `PageMap`, `ChunkingOptions`, `ContextHeaderBuilder`, `EmbeddedText`, `IEmbeddingModel`, `EmbeddingOptions`, `EmbeddingProviderException`, `IChunkEmbeddingStore`, `IEmbeddingModelRegistry`, `IEmbeddingStatusService`, `IEmbeddingReembedService`, `IQueryEmbedder`, `ISearchCandidateSource`, `SearchService`, `IChatModel`, `PromptBuilder`, `AnswerService`, `IQueryRewriter`, `QueryRewriter`, `IConversationStore`, `ConversationAnswerService`, `ChatOptions`, `ReciprocalRankFusion`, `SnippetBuilder`, `SearchOptions`, `DocumentStorageOptions`, typed exceptions, `GoldenSet` with `MetricsMath` and `AnswerJudge` (evaluation) |
-| `PrivateRag.Infrastructure` | Application | `AppDbContext` + configurations, `DocumentService`, `DocumentProcessor`, `ChannelIngestionQueue`, `DocumentTextExtractor`, `LocalFileStorage`, `HttpEmbeddingModel` base with `OllamaEmbeddingModel` and `GeminiEmbeddingModel`, `ChunkEmbeddingPipeline`, `EmbeddingModelRegistry`, `EmbeddingStatusService`, `EmbeddingReembedService`, `ChunkEmbeddingStore`, `QueryEmbedder`, `PostgresSearchCandidateSource`, `OllamaChatModel`, `LlmQueryRewriter`, `NoOpQueryRewriter`, `PostgresConversationStore`, `AddSearch`, `AddChat`, DI extensions |
+| `PrivateRag.Application` | Domain | `IDocumentService`, `IIngestionQueue`, `IDocumentProcessor`, `ITextExtractor`, `IFileStorage`, `IDocumentChunkQueryService`, DTOs, `DocumentValidator`, `StructureParser`, `TextChunker`, `PageMap`, `ChunkingOptions`, `ContextHeaderBuilder`, `EmbeddedText`, `IEmbeddingModel`, `EmbeddingOptions`, `EmbeddingProviderException`, `IChunkEmbeddingStore`, `IEmbeddingModelRegistry`, `IEmbeddingStatusService`, `IEmbeddingReembedService`, `IQueryEmbedder`, `ISearchCandidateSource`, `SearchService`, `IChatModel`, `PromptBuilder`, `AnswerService`, `IQueryRewriter`, `QueryRewriter`, `IConversationStore`, `ConversationAnswerService`, `ChatOptions`, `ReciprocalRankFusion`, `SnippetBuilder`, `SearchOptions`, `DocumentStorageOptions`, `OcrOptions`, `IOcrEngine`, `IPdfPageRenderer`, `TableDetector`, `OcrWarning`, typed exceptions, `GoldenSet` with `MetricsMath` and `AnswerJudge` (evaluation) |
+| `PrivateRag.Infrastructure` | Application | `AppDbContext` + configurations, `DocumentService`, `DocumentProcessor`, `ChannelIngestionQueue`, `DocumentTextExtractor` (hybrid text layer + OCR + tables), `TesseractOcrEngine` + `TesseractTsvParser` + `ProcessRunner`, `PdfiumPageRenderer` (PDFtoImage), `OcrStatusService`, `LocalFileStorage`, `HttpEmbeddingModel` base with `OllamaEmbeddingModel` and `GeminiEmbeddingModel`, `ChunkEmbeddingPipeline`, `EmbeddingModelRegistry`, `EmbeddingStatusService`, `EmbeddingReembedService`, `ChunkEmbeddingStore`, `QueryEmbedder`, `PostgresSearchCandidateSource`, `OllamaChatModel`, `LlmQueryRewriter`, `NoOpQueryRewriter`, `PostgresConversationStore`, `AddSearch`, `AddChat`, DI extensions |
 | `PrivateRag.Api` | all | `DocumentsController`, `DocumentChunksController`, `SearchController`, `AnswerController`, `ConversationsController`, `HealthController`, `SystemController`, `AdminEmbeddingsController`, `GlobalExceptionHandler`, `IngestionWorker`, `DatabaseHealthCheck` |
 
 `backend/tests/PrivateRag.Evaluation` (console app, not a test project) depends on Application and Infrastructure and drives the real services over the golden set ([ADR-0012](adr/0012-rag-evaluation-harness.md)).
@@ -84,7 +84,7 @@ Details:
 3. **Dedupe**: a unique index on `documents.content_hash` guarantees no duplicates even under concurrent uploads; a race loser returns the winner's row.
 4. **Storage**: files are written under a generated GUID name; the original name is metadata only. A write failure leaves no row behind.
 5. **Queue**: `ChannelIngestionQueue` is a bounded in-memory `Channel<Guid>` (1 000 items). When full, upload fails with a retryable error. Because the queue is in-memory, the worker re-queues every document left in a transient status when the API starts.
-6. **Processor**: loads the document, reads the stored file, extracts text per page (`ITextExtractor`), removes any partial pages/chunks from an earlier attempt, inserts pages, builds a `PageMap` over the concatenated text, chunks, assigns page ranges and a context header (`file name (type) › section path`, or just the section path when it already starts with the document's title heading), and marks `Ready` with the page count. When embedding is enabled, the processor then moves the document to `Embedding`: vectors of the previous run whose embedded text hash matches are copied, the rest are embedded in batches, `embeddedChunkCount` is updated after each batch and the document becomes `Ready` with the model id. A provider failure (after the adapter's retries) marks it `Failed` with a clear message and keeps the chunks for inspection and reuse. Domain or format errors mark the document `Failed`; encrypted PDFs mark it `Quarantined`.
+6. **Processor**: loads the document, reads the stored file, extracts text per page (`ITextExtractor`; pages without a text layer and image files go through local OCR, and detected tables become Markdown pipe tables — see section 5), removes any partial pages/chunks from an earlier attempt, inserts pages, sets a low-confidence OCR warning when needed, builds a `PageMap` over the concatenated text, chunks, assigns page ranges and a context header (`file name (type) › section path`, or just the section path when it already starts with the document's title heading), and marks `Ready` with the page count. When embedding is enabled, the processor then moves the document to `Embedding`: vectors of the previous run whose embedded text hash matches are copied, the rest are embedded in batches, `embeddedChunkCount` is updated after each batch and the document becomes `Ready` with the model id. A provider failure (after the adapter's retries) marks it `Failed` with a clear message and keeps the chunks for inspection and reuse. Domain or format errors mark the document `Failed`; encrypted PDFs mark it `Quarantined`.
 7. **Reindex**: `POST /api/documents/{id}/reindex` resets a `Ready` or `Failed` document to `Uploaded` and enqueues it again; it returns `409` while the document is transient.
 
 ## 5. Text extraction
@@ -92,9 +92,12 @@ Details:
 | Extension | Method | Notes |
 |---|---|---|
 | `.txt`, `.md` | UTF-8 text read (BOM-aware) | Whole file is page 1 |
-| `.pdf` | Official `PdfPig` 0.1.16, one `ExtractedPage` per PDF page | Text-based PDFs only; scanned PDFs yield no text and end as `Failed` |
+| `.pdf`, page with a text layer | Official `PdfPig` 0.1.16, one `ExtractedPage` per page, `ExtractionMethod.Text` | Pages with fewer than `Ocr:MinTextCharacters` (20) non-whitespace characters are OCR'd instead |
+| `.pdf`, page without text / `.png`, `.jpg`, `.jpeg` | Rendered with PDFium (PDFtoImage 6.1.0) at `Ocr:RenderDpi`, read with the local Tesseract CLI (`--psm 6 tsv`), `ExtractionMethod.Ocr` | Word confidences are averaged per page (`ocr_confidence`); below `Ocr:LowConfidenceThreshold` (60) the document gets a warning but is still `Ready` |
 
-Line endings are normalised to `\n` so stored offsets stay stable. Encrypted PDFs raise `PdfDocumentEncryptedException`, mapped to `EncryptedDocumentException` in the application layer. See [ADR-0007](adr/0007-pdf-library-pdfpig.md).
+Line endings are normalised to `\n` so stored offsets stay stable. Encrypted PDFs raise `PdfDocumentEncryptedException`, mapped to `EncryptedDocumentException` in the application layer. See [ADR-0007](adr/0007-pdf-library-pdfpig.md) and [ADR-0013](adr/0013-ocr-and-table-extraction.md).
+
+Tables (`TableDetector`) are found from word boxes (PdfPig or Tesseract TSV): lines are grouped by vertical overlap, split into cells at wide horizontal gaps, and a run of at least three column-aligned lines with the same cell count becomes a Markdown pipe table (`StructureParser` treats pipe lines as `Table` blocks and `TextChunker` keeps them whole). A page with a table is rewritten in reading order; other pages keep the text-layer text exactly as before. Tables are detected per page.
 
 ## 6. Chunking
 
@@ -145,7 +148,7 @@ Phase 8 ([ADR-0012](adr/0012-rag-evaluation-harness.md)) adds `samples/eval/` (1
 
 | Table | Key columns | Indexes |
 |---|---|---|
-| `documents` | `id`, `original_file_name`, `stored_file_name`, `content_type`, `extension`, `file_size_bytes`, `doc_type`, `tags text[]`, `document_date`, `page_count`, `status`, `error_message`, `quarantine_reason`, `content_hash`, `created_at_utc`, `updated_at_utc`, `processed_at_utc` | PK, unique `content_hash`, GIN on `tags`, b-tree on `created_at_utc` |
+| `documents` | `id`, `original_file_name`, `stored_file_name`, `content_type`, `extension`, `file_size_bytes`, `doc_type`, `tags text[]`, `document_date`, `page_count`, `status`, `error_message`, `quarantine_reason`, `warning` (nullable, ≤ 500, low OCR confidence), `content_hash`, `created_at_utc`, `updated_at_utc`, `processed_at_utc` | PK, unique `content_hash`, GIN on `tags`, b-tree on `created_at_utc` |
 | `document_pages` | `document_id`, `page_number` (composite PK), `extracted_text`, `extraction_method`, `ocr_confidence` | PK, FK cascade |
 | `document_chunks` | `id`, `document_id`, `chunk_index`, `text_content`, `character_count`, `start_offset`, `end_offset`, `page_start`, `page_end`, `section_path`, `token_count`, `context_header`, `embedded_text_hash`, `created_at` | PK, unique `(document_id, chunk_index)`, FK cascade |
 | `embedding_models` | `model_id` (PK), `provider`, `dimensions`, `normalization`, `created_at` | PK |
@@ -154,7 +157,7 @@ Phase 8 ([ADR-0012](adr/0012-rag-evaluation-harness.md)) adds `samples/eval/` (1
 | `conversations` | `id`, `title`, `created_at`, `updated_at` | PK, b-tree on `updated_at` |
 | `conversation_messages` | `id`, `conversation_id`, `position`, `role`, `content`, `search_query`, `found`, `model`, `took_ms`, `sources jsonb`, `created_at` | PK, unique `(conversation_id, position)`, FK cascade |
 
-Migrations are `InitialSchema`, `AddPgvectorEmbeddings`, `AddChunkFullTextSearch` and `AddConversations`. Deleting a document removes its pages, chunks and embeddings (cascade) and then the stored file.
+Migrations are `InitialSchema`, `AddPgvectorEmbeddings`, `AddEmbeddingProgress`, `AddChunkFullTextSearch`, `AddConversations` and `AddDocumentWarning`. Deleting a document removes its pages, chunks and embeddings (cascade) and then the stored file.
 
 pgvector: the `AddPgvectorEmbeddings` migration runs `CREATE EXTENSION IF NOT EXISTS vector` before creating the table. The API's data source registers pgvector's `vector` type (`Pgvector` package, `UseVector()`), which requires the extension to exist, so migrations run through a design-time `AppDbContext` factory on a plain connection. EF Core has no pgvector type mapping (`Pgvector.EntityFrameworkCore` targets EF Core 9), so `chunk_embeddings` is outside the EF model and accessed through `ChunkEmbeddingStore` with parameterised SQL. Embeddings are fixed at 1 024 dimensions because pgvector's HNSW index supports at most 2 000 for `vector`; Gemini requests that output size explicitly.
 
@@ -187,6 +190,7 @@ pgvector: the `AddPgvectorEmbeddings` migration runs `CREATE EXTENSION IF NOT EX
 | `POST` | `/api/conversations/{id}/ask` | `200` `{ conversationId, title, notice, question, answer }`, follow-ups rewritten (Phase 7) | `400`, `404`, `409` full, `503` model down |
 | `POST` | `/api/conversations/{id}/stream` | `200` SSE `meta`, `delta`…, `done` (or `error`) | `400`/`404`/`409`/`503` before the first event |
 | `POST` | `/api/admin/embeddings/reindex` | `202` with queued count | `403` non-loopback, `409` embedding disabled |
+| `GET` | `/api/system/ocr-status` | `200` OCR enabled, Tesseract available, version, languages (Phase 9, no paths) | – |
 
 Errors use RFC 9457 ProblemDetails with `type`, `title`, `status`, `detail` and `traceId`. Typed exceptions (`DocumentValidationException`, `DocumentNotFoundException`, `DocumentConflictException`, queue-full) are mapped in `GlobalExceptionHandler`; unexpected exceptions return `500` without leaking details.
 
@@ -197,9 +201,12 @@ Errors use RFC 9457 ProblemDetails with `type`, `title`, `status`, `detail` and 
 | `ConnectionStrings:DefaultConnection` | user secrets / environment | none (required) |
 | `DocumentStorage:BasePath` | `appsettings.json` | `storage/documents` |
 | `DocumentStorage:MaxFileSizeBytes` | `appsettings.json` | 10 MB |
-| `DocumentStorage:AllowedExtensions` | `appsettings.json` | `.txt`, `.md`, `.pdf` |
+| `DocumentStorage:AllowedExtensions` | `appsettings.json` | `.txt`, `.md`, `.pdf`, `.png`, `.jpg`, `.jpeg` |
 | `Chunking:TargetSize`, `Chunking:MaxSize`, `Chunking:MinSize`, `Chunking:OverlapSize` (characters) | `appsettings.json` | 2000 / 2400 / 1000 / 200 |
 | `Chunking:MaxSectionPathLength`, `Chunking:EstimatedCharsPerToken` | `appsettings.json` | 480 / 4 |
+| `Ocr:Enabled`, `Ocr:ExecutablePath`, `Ocr:Languages`, `Ocr:PageSegmentationMode`, `Ocr:RenderDpi` | `appsettings.json` / environment | `true`, `tesseract`, `eng`, `6`, `200` |
+| `Ocr:MinTextCharacters`, `Ocr:TimeoutSecondsPerPage`, `Ocr:MaxPages`, `Ocr:LowConfidenceThreshold` | `appsettings.json` | 20 / 120 / 300 / 60 |
+| `Ocr:TableDetectionEnabled`, `Ocr:TableCellGapRatio`, `Ocr:MaxTableColumns`, `Ocr:MaxTableRows` | `appsettings.json` | `true` / 0.025 / 8 / 100 |
 | `Cors:AllowedOrigins` | `appsettings.json` | `http://localhost:3000` |
 | `Embedding:Enabled` | `appsettings.json` / environment | `false` |
 | `Embedding:Provider`, `Embedding:Model`, `Embedding:Dimensions` | `appsettings.json` | `ollama`, `bge-m3`, `1024` |
@@ -236,6 +243,8 @@ The UI (`frontend/src`) is a single dashboard page composed of `ChatSection`, `S
 | Search | Hybrid search API and UI done; RRF over 50 candidates per side, no reranker ([ADR-0009](adr/0009-hybrid-search.md)) | Cross-encoder reranking, measured with the evaluation harness ([ADR-0012](adr/0012-rag-evaluation-harness.md)) |
 | Answers | Answers with verified citations, local qwen2.5:7b-instruct, SSE streaming ([ADR-0010](adr/0010-answers-with-verified-citations.md)); follow-up conversations with query rewriting and fallback ([ADR-0011](adr/0011-follow-up-conversations.md)) | Retrieval is gated in CI; full answer and judge runs are local ([docs/phase-8.md](phase-8.md)); optional reranker, conversation summaries for long chats |
 | Chunking | Structure-aware blocks with section paths; token counts estimated from characters | Exact token counts from the bge-m3 tokenizer; tune sizes with the evaluation harness |
+| OCR | Scanned PDFs and images via local Tesseract with per-page confidence and a low-confidence warning ([ADR-0013](adr/0013-ocr-and-table-extraction.md)); English data only by default | Other languages via Tesseract data (`Ocr:Languages`), deskewing; handwriting is not supported |
+| Tables | Layout-based detection per page into Markdown pipe tables, kept in one chunk ([ADR-0013](adr/0013-ocr-and-table-extraction.md)) | Tables spanning page breaks are kept as separate tables; no multi-page stitching |
 | Encryption | Plaintext on disk and in the database | Envelope encryption for files ([ADR-0006](adr/0006-encryption-at-rest.md)) |
 | Auth | Single local user, no auth | Local accounts if the app is ever exposed beyond localhost |
 | Queue durability | In-memory; restart resumes transient docs | Outbox table if several API instances are ever needed |

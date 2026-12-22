@@ -23,11 +23,15 @@ public sealed class InfrastructureOptionsTests
             ["Chunking:MinSize"] = "300",
             ["Chunking:OverlapSize"] = "100",
             ["DocumentStorage:BasePath"] = "/tmp/eval-storage",
+            ["Ocr:RenderDpi"] = "150",
+            ["Ocr:LowConfidenceThreshold"] = "55",
         }).Build());
 
         using var provider = services.BuildServiceProvider();
         var chunking = provider.GetRequiredService<IOptions<ChunkingOptions>>().Value;
         Assert.Equal((600, 800, 300, 100), (chunking.TargetSize, chunking.MaxSize, chunking.MinSize, chunking.OverlapSize));
         Assert.Equal("/tmp/eval-storage", provider.GetRequiredService<IOptions<DocumentStorageOptions>>().Value.BasePath);
+        var ocr = provider.GetRequiredService<IOptions<OcrOptions>>().Value;
+        Assert.Equal((150, 55.0), (ocr.RenderDpi, ocr.LowConfidenceThreshold));
     }
 }

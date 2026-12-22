@@ -14,6 +14,7 @@ A local-first system for ingesting private documents (leases, policies, contract
 | 3.2 | Structure-aware chunking with section paths and token counts ([ADR-0008](docs/adr/0008-structure-aware-chunking-and-embeddings.md)) | Done |
 | 4 | Embeddings: pgvector storage, context headers, bge-m3/Gemini adapters, `Embedding` pipeline stage with vector reuse, bulk re-embed ([ADR-0008](docs/adr/0008-structure-aware-chunking-and-embeddings.md)) | Done |
 | 5 | Hybrid search: full-text index, vector + keyword candidates, Reciprocal Rank Fusion, filters, search UI, tests ([ADR-0009](docs/adr/0009-hybrid-search.md)) | Done |
+| 6 | Answers with citations: local Ollama model (qwen2.5:7b-instruct), verified `[n]` citations, SSE streaming, Ask UI ([ADR-0010](docs/adr/0010-answers-with-verified-citations.md)) | Done |
 
 ## Stack
 
@@ -87,6 +88,9 @@ Tests: `dotnet test backend/PrivateRag.slnx`. Integration tests start a disposab
 | `DELETE` | `/api/documents/{id}` | `204`, removes rows and stored file |
 | `POST` | `/api/search` | JSON `query`, `top`, `docTypes`, `tags`, `documentDateFrom`, `documentDateTo` → `{ mode, notice, tookMs, results }`; keyword-only when embedding is disabled or down; `400` invalid input |
 | `GET` | `/api/search/config` | semantic availability, keyword language, max `top` |
+| `POST` | `/api/ask` | JSON `question`, `top`, `docTypes`, `tags`, `documentDateFrom`, `documentDateTo` → `{ answer, found, notice, searchMode, model, tookMs, sources }` with verified citations; `400` invalid input, `503` model disabled or down |
+| `POST` | `/api/ask/stream` | same input, `text/event-stream` events `delta`, `done`, `error` |
+| `GET` | `/api/system/llm-status` | answer model: enabled, model, endpoint, reachable |
 | `GET` | `/api/system/embedding-status` | enabled, provider, model, dimensions, reachable (no secrets) |
 | `POST` | `/api/admin/embeddings/reindex` | `202` reindex all Ready/Failed documents (loopback only); `409` if embedding is disabled |
 | `GET` | `/health/live`, `/health/ready` | liveness (process up) and readiness (database reachable) |
@@ -109,5 +113,6 @@ Documents with an identical content hash are not stored twice; the upload return
 
 - [Architecture](docs/architecture.md)
 - [Local setup and troubleshooting](docs/setup.md)
-- Phase notes: [Phase 1](docs/phase-1.md), [Phase 2](docs/phase-2.md), [Phase 3](docs/phase-3.md), [Phase 3.1](docs/phase-3-1.md), [Phase 4](docs/phase-4.md), [Phase 5](docs/phase-5.md)
-- Architecture decision records: [modular monolith](docs/adr/0001-modular-monolith.md), [pgvector](docs/adr/0002-vector-store-pgvector.md), [local-first LLM](docs/adr/0003-local-first-llm.md), [React UI](docs/adr/0004-ui-react-nextjs.md), [fixed-window chunking (superseded)](docs/adr/0005-chunking-strategy.md), [encryption at rest](docs/adr/0006-encryption-at-rest.md), [PDF library](docs/adr/0007-pdf-library-pdfpig.md), [structure-aware chunking and embeddings](docs/adr/0008-structure-aware-chunking-and-embeddings.md), [hybrid search](docs/adr/0009-hybrid-search.md)
+- Phase notes: [Phase 1](docs/phase-1.md), [Phase 2](docs/phase-2.md), [Phase 3](docs/phase-3.md), [Phase 3.1](docs/phase-3-1.md), [Phase 4](docs/phase-4.md), [Phase 5](docs/phase-5.md), [Phase 6](docs/phase-6.md)
+- Answers with citations: [ADR-0010](docs/adr/0010-answers-with-verified-citations.md)
+- Architecture decision records: [modular monolith](docs/adr/0001-modular-monolith.md), [pgvector](docs/adr/0002-vector-store-pgvector.md), [local-first LLM](docs/adr/0003-local-first-llm.md), [React UI](docs/adr/0004-ui-react-nextjs.md), [fixed-window chunking (superseded)](docs/adr/0005-chunking-strategy.md), [encryption at rest](docs/adr/0006-encryption-at-rest.md), [PDF library](docs/adr/0007-pdf-library-pdfpig.md), [structure-aware chunking and embeddings](docs/adr/0008-structure-aware-chunking-and-embeddings.md), [hybrid search](docs/adr/0009-hybrid-search.md), [answers with citations](docs/adr/0010-answers-with-verified-citations.md)

@@ -1,6 +1,6 @@
 # ADR-0003: Default LLM mode – local-first
 
-- Status: Accepted for embeddings (2026-12-20, Phase 4); answer generation still to be confirmed
+- Status: Accepted for embeddings (2026-12-20, Phase 4) and for answer generation (2026-12-22, Phase 6, see [ADR-0010](0010-answers-with-verified-citations.md): local Ollama qwen2.5:7b-instruct)
 - Date: 2026-12-20
 
 ## Context

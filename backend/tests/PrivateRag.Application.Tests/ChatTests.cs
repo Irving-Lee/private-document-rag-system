@@ -114,6 +114,7 @@ public sealed class PromptBuilderTests
     [InlineData("   ")]
     [InlineData(PromptBuilder.NotFoundAnswer)]
     [InlineData("I could not find an answer to this question in your documents")]
+    [InlineData("I could not find an answer to this question in your documents.\nThe lease bans pets [1][2], but there is no pet deposit.")]
     public void NotFound_reply_means_not_found_without_sources(string reply)
     {
         var sources = PromptBuilder.SelectContext([Result("a.md", "alpha")], 12000);

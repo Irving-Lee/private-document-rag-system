@@ -62,7 +62,7 @@
       "expected": { "document": "home-insurance.md", "evidence": ["The annual premium is 312 euro"], "answer": ["312"] } },
     { "id": "home-water-excess", "type": "answerable", "category": "filters", "question": "What is the excess for water damage?",
       "filters": { "docTypes": ["Insurance"], "tags": ["home"] },
-      "expected": { "document": "home-insurance.md", "evidence": ["the excess is 100 euro"], "answer": ["100"] } },
+      "expected": { "document": "home-insurance.md", "evidence": ["The excess for each claim is 250 euro"], "answer": ["250"] } },
 
     { "id": "car-excess", "type": "answerable", "category": "filters", "question": "What is the excess if I damage my car?",
       "filters": { "tags": ["car"] },
@@ -162,7 +162,7 @@
       "history": [ { "question": "Is water damage covered by my home insurance?", "expected": { "document": "home-insurance.md", "evidence": ["Water damage from burst pipes"], "answer": [] } } ],
       "question": "What is the excess for it?",
       "expectedRewrite": ["water", "excess|deductible"],
-      "expected": { "document": "home-insurance.md", "evidence": ["the excess is 100 euro"], "answer": ["100"] } },
+      "expected": { "document": "home-insurance.md", "evidence": ["The excess for each claim is 250 euro"], "answer": ["250"] } },
     { "id": "fu-emp-expire", "type": "follow-up", "category": "follow-up",
       "history": [ { "question": "How many holiday days do I get?", "expected": { "document": "employment-contract.md", "evidence": ["25 holiday days"], "answer": ["25"] } } ],
       "question": "When do they expire?",

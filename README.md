@@ -40,14 +40,14 @@ backend/
   src/PrivateRag.Domain          Document aggregate, pages, chunks, lifecycle rules
   src/PrivateRag.Infrastructure  EF Core, file storage, PDF/text extraction, queue, processor,
                                  embedding adapters (Ollama, Gemini), chat model (Ollama), conversation store
-  tests/PrivateRag.Application.Tests      structure parser, chunker, context header, page map, validator, embedding options, RRF, snippet, search validation, lifecycle, chat, conversations, the fallback and evaluation (292)
+  tests/PrivateRag.Application.Tests      structure parser, chunker, context header, page map, validator, embedding options, RRF, snippet, search validation, lifecycle, chat, conversations, the fallback and evaluation (293)
   tests/PrivateRag.Api.Tests              health endpoints, configuration binding, search, ask and conversation endpoints (31)
   tests/PrivateRag.Infrastructure.Tests   adapters, health checks, batching, retries, embedding pipeline, query embedder, chat model, registration (50)
   tests/PrivateRag.TestSupport            fakes shared by the test projects (FakeEmbeddingModel, FakeChatModel, FakeSearchService, fakes for chat and conversations)
   tests/PrivateRag.IntegrationTests       end-to-end, pgvector storage, embedding pipeline, hybrid search and conversations against real PostgreSQL (35)
   tests/PrivateRag.Evaluation             console runner for the golden set (not a test project)
 frontend/                        Next.js UI (src/app, src/components, src/lib)
-samples/eval/                    synthetic evaluation corpus, golden.json, baseline.json
+samples/eval/                    synthetic evaluation corpus, golden.json, baselines
 docs/                            architecture, setup, phase notes, adr/
 .github/workflows/ci.yml         backend + frontend + retrieval evaluation CI
 docker-compose.yml               local PostgreSQL with pgvector
@@ -74,7 +74,7 @@ npm ci && npm run dev         # http://localhost:3000
 
 Optional, for local embeddings and semantic search: install [Ollama](https://ollama.com), run `ollama pull bge-m3` and set `Embedding__Enabled=true` before `dotnet run`. Uploaded documents are then embedded after chunking; reindexing reuses vectors of unchanged chunks. Without it, search still works on exact words (keyword-only mode). See [docs/setup.md](docs/setup.md#5-embeddings-optional).
 
-Tests: `dotnet test backend/PrivateRag.slnx`. Retrieval quality: `dotnet run --project backend/tests/PrivateRag.Evaluation -- --retrieval-only --baseline samples/eval/baseline.json` (needs `bge-m3` and an empty `private_rag_eval` database; see [docs/phase-8.md](docs/phase-8.md)). Integration tests start a disposable PostgreSQL container through Testcontainers; if Docker is unavailable, set `PRIVATERAG_TEST_CONNECTION` to an existing database instead. Full instructions are in [docs/setup.md](docs/setup.md).
+Tests: `dotnet test backend/PrivateRag.slnx`. Retrieval quality: `dotnet run --project backend/tests/PrivateRag.Evaluation -- --retrieval-only --baseline samples/eval/baseline-retrieval.json` (needs `bge-m3` and an empty `private_rag_eval` database; see [docs/phase-8.md](docs/phase-8.md)). Integration tests start a disposable PostgreSQL container through Testcontainers; if Docker is unavailable, set `PRIVATERAG_TEST_CONNECTION` to an existing database instead. Full instructions are in [docs/setup.md](docs/setup.md).
 
 `dotnet ef` runs through a design-time factory: it uses `ConnectionStrings__DefaultConnection` when set, otherwise the user secret above. Upgrading from a `postgres:16` volume: `docker compose pull && docker compose up -d`, then `dotnet ef database update`.
 

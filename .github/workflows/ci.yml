@@ -114,7 +114,7 @@ jobs:
         run: dotnet run --project backend/tests/PrivateRag.Evaluation --configuration Release --no-build -- --validate-only
 
       - name: Retrieval evaluation against the baseline
-        run: dotnet run --project backend/tests/PrivateRag.Evaluation --configuration Release --no-build -- --retrieval-only --baseline samples/eval/baseline.json --results artifacts/eval-results.json
+        run: dotnet run --project backend/tests/PrivateRag.Evaluation --configuration Release --no-build -- --retrieval-only --baseline samples/eval/baseline-retrieval.json --results artifacts/eval-results.json
 
       - name: Upload evaluation results
         if: always()

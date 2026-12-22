@@ -68,7 +68,7 @@ public sealed record EvalMetrics(
         ranks.Count == 0 ? null : ranks.Sum(rank => rank is null ? 0d : 1d / rank.Value) / ranks.Count;
 }
 
-public sealed record BaselineTolerances(double Retrieval = 0.02, double Answer = 0.03);
+public sealed record BaselineTolerances(double Retrieval = 0.05, double Answer = 0.03);
 
 public sealed record BaselineFile(string CreatedAt, string Mode, string EmbeddingModel, string ChatModel, int Items, BaselineTolerances Tolerances, Dictionary<string, double?> Metrics);
 

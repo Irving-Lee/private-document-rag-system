@@ -244,15 +244,15 @@ Then, from the repository root:
 
 ```bash
 dotnet run --project backend/tests/PrivateRag.Evaluation -- --validate-only
-dotnet run --project backend/tests/PrivateRag.Evaluation -- --retrieval-only --baseline samples/eval/baseline.json
+dotnet run --project backend/tests/PrivateRag.Evaluation -- --retrieval-only --baseline samples/eval/baseline-retrieval.json
 dotnet run --project backend/tests/PrivateRag.Evaluation -- --concurrency 1 --baseline samples/eval/baseline.json
 ```
 
-The first command checks the golden set against the documents (no database or models), the second takes about a minute, the third is the full run with answers and the LLM judge (roughly 1.5 to 2 hours on a CPU-only machine). Every run wipes and re-ingests the `private_rag_eval` database; never point it at your main one. Exit code 1 means a regression against the baseline, 2 an invalid golden set, 3 a database or model problem. Details, options and current numbers: [phase-8.md](phase-8.md).
+The first command checks the golden set against the documents (no database or models), the second takes about a minute, the third is the full run with answers and the LLM judge (44 minutes on the 6-CPU ARM machine used for the baseline, longer with parallel answers on the same machine). Every run wipes and re-ingests the `private_rag_eval` database; never point it at your main one. Exit code 1 means a regression against the baseline, 2 an invalid golden set, 3 a database or model problem. Details, options and current numbers: [phase-8.md](phase-8.md).
 
 ## 11. Continuous integration
 
-`.github/workflows/ci.yml` runs the `backend`, `frontend` and `evaluation` jobs on every push and pull request to `main`. All three are required status checks for merging into `main`. The `evaluation` job pulls `bge-m3` into an `ollama/ollama` service container and runs the retrieval evaluation against `samples/eval/baseline.json`; a change that lowers Recall or MRR beyond the tolerance fails the pull request.
+`.github/workflows/ci.yml` runs the `backend`, `frontend` and `evaluation` jobs on every push and pull request to `main`. All three are required status checks for merging into `main`. The `evaluation` job pulls `bge-m3` into an `ollama/ollama` service container and runs the retrieval evaluation against `samples/eval/baseline-retrieval.json`; a change that lowers Recall or MRR beyond the tolerance fails the pull request.
 
 ## 12. Troubleshooting
 

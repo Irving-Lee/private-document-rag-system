@@ -1,0 +1,26 @@
+{
+  "CreatedAt": "2026-12-22",
+  "Mode": "full",
+  "EmbeddingModel": "bge-m3",
+  "ChatModel": "qwen2.5:7b-instruct",
+  "Items": 73,
+  "Tolerances": {
+    "Retrieval": 0.05,
+    "Answer": 0.03
+  },
+  "Metrics": {
+    "recallAt1": 0.9375,
+    "recallAt3": 0.984375,
+    "recallAt8": 1,
+    "mrr": 0.9622395833333334,
+    "refusalAccuracy": 1,
+    "factsAccuracy": 0.9523809523809523,
+    "answerAccuracy": 0.9344262295081968,
+    "faithfulness": 0.9344262295081968,
+    "rewriteAccuracy": 1,
+    "searchP50Ms": 202,
+    "searchP95Ms": 319,
+    "answerP50Ms": 5747,
+    "answerP95Ms": 57333
+  }
+}

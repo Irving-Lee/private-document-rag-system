@@ -38,7 +38,6 @@ public sealed record ItemResult(
 public sealed class ItemEvaluator
 {
     public const int TopK = 8;
-    public const string EvalTag = "eval";
 
     private readonly ISearchService _search;
     private readonly IAnswerService _answers;
@@ -220,9 +219,12 @@ public sealed class ItemEvaluator
             item.Filters?.DocumentDateFrom is { } from ? DateOnly.Parse(from, CultureInfo.InvariantCulture) : null,
             item.Filters?.DocumentDateTo is { } to ? DateOnly.Parse(to, CultureInfo.InvariantCulture) : null);
 
-    /// <summary>The item's own tags plus <c>eval</c>, so nothing else in the database can be retrieved.</summary>
+    /// <summary>
+    /// The item's own tag filter, unchanged. No <c>eval</c> tag is added: tag filters are "any of these tags", so adding it would
+    /// match every corpus document. Isolation comes from the dedicated database, which holds nothing else.
+    /// </summary>
     private static IReadOnlyList<string> Tags(GoldenFilters? filters) =>
-        [.. (filters?.Tags ?? []).Where(t => !string.Equals(t, EvalTag, StringComparison.OrdinalIgnoreCase)), EvalTag];
+        filters?.Tags is { Count: > 0 } tags ? tags : [];
 
     private static ItemResult Empty(GoldenItem item, string query, int? rank = null, long? searchMs = null, string? error = null) =>
         new ItemResult(item.Id, item.Type, item.Category, query, null, rank, null, null, null, null, null, null, null, null,

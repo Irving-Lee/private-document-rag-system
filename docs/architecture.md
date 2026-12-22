@@ -127,6 +127,10 @@ Hybrid search (Phase 5, [ADR-0009](adr/0009-hybrid-search.md)) combines two cand
 
 Both lists and the final chunk lookup come from `ISearchCandidateSource` (`PostgresSearchCandidateSource`, raw SQL, one round trip per step). `SearchService` (Application) does validation, fusion, mapping and snippets, so it is unit-tested without a database.
 
+## 8a. Answers with citations
+
+Answers (Phase 6, [ADR-0010](adr/0010-answers-with-verified-citations.md)) reuse search: `AnswerService` (Application) validates the question and `top` (1..`Chat:ContextTop`), runs `SearchService`, lets `PromptBuilder` number the passages (character budget) and builds a system + user prompt, then streams the answer from `IChatModel` (`OllamaChatModel`, Infrastructure, `POST /api/chat` with newline-delimited JSON). `PromptBuilder.ProcessAnswer` keeps only `[n]` markers that point to an offered source, renumbers them and returns the cited sources. No matching passage means no model call and the "not found" sentence. `AnswerController` streams server-sent events (`delta`, `done`, `error`); `ChatUnavailableException` maps to `503`. Prompts and answers are never logged.
+
 ## 9. Database schema
 
 | Table | Key columns | Indexes |
@@ -161,6 +165,9 @@ pgvector: the `AddPgvectorEmbeddings` migration runs `CREATE EXTENSION IF NOT EX
 | `GET` | `/api/system/embedding-status` | `200` enabled, provider, model, dimensions, batch size, reachable (null when disabled) | – |
 | `POST` | `/api/search` | `200` `{ mode, notice, tookMs, results }`; keyword-only fallback when the provider is down (Phase 5) | `400` invalid query, top, doc types, tags or date range |
 | `GET` | `/api/search/config` | `200` semantic availability, limits (Phase 5) | – |
+| `POST` | `/api/ask` | `200` answer with verified `[n]` citations and cited sources (Phase 6) | `400` invalid question, top or filters; `503` model disabled or unreachable |
+| `POST` | `/api/ask/stream` | `200` SSE `delta`…`done` (or `error`) | `400`/`503` before the first event |
+| `GET` | `/api/system/llm-status` | `200` enabled, model, endpoint, reachable (Phase 6) | – |
 | `POST` | `/api/admin/embeddings/reindex` | `202` with queued count | `403` non-loopback, `409` embedding disabled |
 
 Errors use RFC 9457 ProblemDetails with `type`, `title`, `status`, `detail` and `traceId`. Typed exceptions (`DocumentValidationException`, `DocumentNotFoundException`, `DocumentConflictException`, queue-full) are mapped in `GlobalExceptionHandler`; unexpected exceptions return `500` without leaking details.
@@ -207,7 +214,7 @@ The UI (`frontend/src`) is a single dashboard page composed of `HealthSection`, 
 | Area | Current state | Next step |
 |---|---|---|
 | Search | Hybrid search API and UI done; RRF over 50 candidates per side, no reranker ([ADR-0009](adr/0009-hybrid-search.md)) | Cross-encoder reranking once an evaluation harness (M2) can measure quality |
-| Answers | Search returns ranked chunks | Answers with citations and an LLM (Phase 6) |
+| Answers | Answers with verified citations, local qwen2.5:7b-instruct, SSE streaming, no history ([ADR-0010](adr/0010-answers-with-verified-citations.md)) | Conversation history (multi-turn), evaluation harness for answer quality, optional reranker |
 | Chunking | Structure-aware blocks with section paths; token counts estimated from characters | Exact token counts from the bge-m3 tokenizer; tune sizes once retrieval quality can be measured |
 | Encryption | Plaintext on disk and in the database | Envelope encryption for files ([ADR-0006](adr/0006-encryption-at-rest.md)) |
 | Auth | Single local user, no auth | Local accounts if the app is ever exposed beyond localhost |

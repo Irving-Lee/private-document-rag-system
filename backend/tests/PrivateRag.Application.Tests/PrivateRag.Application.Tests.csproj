@@ -17,6 +17,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\PrivateRag.Application\PrivateRag.Application.csproj" />
+    <ProjectReference Include="..\PrivateRag.TestSupport\PrivateRag.TestSupport.csproj" />
   </ItemGroup>
 
 </Project>

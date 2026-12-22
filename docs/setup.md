@@ -169,7 +169,30 @@ npm run lint
 npm run build
 ```
 
-## 7. Run the frontend
+## 7. Answers (Ask)
+
+Answers use a second local model, separate from the embedding model (default `qwen2.5:7b-instruct`, [ADR-0010](adr/0010-answers-with-verified-citations.md)). Answer generation is off by default.
+
+1. Pull the model (about 4.7 GB):
+
+   ```bash
+   ollama pull qwen2.5:7b-instruct
+   ```
+
+2. Enable it: `Chat__Enabled=true` (environment variable) or `"Chat": { "Enabled": true }` in `appsettings.Development.json`. Other settings (model, endpoint, timeout, context size) are in [docs/phase-6.md](phase-6.md#settings-chat-section).
+
+3. Check `GET /api/system/llm-status` or ask:
+
+   ```bash
+   curl -s http://localhost:5000/api/ask -H "Content-Type: application/json" \
+     -d '{"question": "What is the monthly rent?", "tags": ["lease"]}'
+   ```
+
+Hardware: 7B needs about 5–6 GB of RAM/VRAM when loaded. With a GPU Ollama uses it automatically (answers in a few seconds); on CPU the first answer also waits for the model to load (up to a minute). A smaller model (`Chat:Model=qwen2.5:3b-instruct`, `ollama pull qwen2.5:3b-instruct`) is faster but less precise. When Ollama is stopped or the model is missing, `/api/ask` returns `503` with a clear message; search keeps working.
+
+The live answer test is part of `PRIVATERAG_OLLAMA_TEST=1` (below) and needs this model pulled.
+
+## 8. Run the frontend
 
 ```bash
 cd frontend
@@ -179,7 +202,7 @@ npm run dev
 
 The UI uses `NEXT_PUBLIC_API_BASE_URL` (default `http://localhost:5000`) and is served at http://localhost:3000. If you change the frontend origin, add it to `Cors:AllowedOrigins` in `backend/src/PrivateRag.Api/appsettings.json`.
 
-## 8. Tests
+## 9. Tests
 
 ```bash
 dotnet test backend/PrivateRag.slnx
@@ -188,9 +211,9 @@ dotnet test backend/PrivateRag.slnx
 | Project | What it covers | Needs |
 |---|---|---|
 | `PrivateRag.Application.Tests` | structure parser, chunker (overlap, surrogate pairs, whitespace), context header, page map, validator, embedding entities, embedding options | nothing |
-| `PrivateRag.Api.Tests` | `/health`, `/health/live`, configuration binding | nothing |
-| `PrivateRag.Infrastructure.Tests` | adapters (request shape, batching, retries, error mapping, health checks, key never in URLs), embedding pipeline (reuse by text hash, batching, progress), DI registration | nothing; the live bge-m3 test runs only with `PRIVATERAG_OLLAMA_TEST=1` and a running Ollama |
-| `PrivateRag.IntegrationTests` | upload → process → chunks, dedupe, reindex, validation, delete; pgvector schema and `ChunkEmbeddingStore`; embedding pipeline with a fake model (vectors stored, reuse on reindex, provider failure → `Failed`, bulk reindex, embedding disabled); hybrid search (keyword and vector hits, filters, keyword-only fallbacks, not-Ready excluded); opt-in live search test with real bge-m3 | Docker (Testcontainers `pgvector/pgvector:pg16`) |
+| `PrivateRag.Api.Tests` | `/health`, `/health/live`, configuration binding, `/api/search` validation, `/api/ask` (200/400/503, SSE framing) and `llm-status` with stubs | nothing |
+| `PrivateRag.Infrastructure.Tests` | adapters (request shape, batching, retries, error mapping, health checks, key never in URLs), embedding pipeline (reuse by text hash, batching, progress), Ollama chat adapter (request, NDJSON stream, pull message, retries), DI registration | nothing; the live bge-m3 test runs only with `PRIVATERAG_OLLAMA_TEST=1` and a running Ollama |
+| `PrivateRag.IntegrationTests` | upload → process → chunks, dedupe, reindex, validation, delete; pgvector schema and `ChunkEmbeddingStore`; embedding pipeline with a fake model (vectors stored, reuse on reindex, provider failure → `Failed`, bulk reindex, embedding disabled); hybrid search (keyword and vector hits, filters, keyword-only fallbacks, not-Ready excluded); opt-in live search test with real bge-m3; answers with citations over real hybrid search with a fake model, no-results skips the model, SSE end to end; opt-in live answer test with real qwen2.5 | Docker (Testcontainers `pgvector/pgvector:pg16`) |
 
 If Docker cannot run containers (some CI sandboxes, WSL without nested Docker), point the integration tests at an existing database:
 
@@ -199,7 +222,7 @@ PRIVATERAG_TEST_CONNECTION="Host=localhost;Port=5432;Database=private_rag;Userna
   dotnet test backend/PrivateRag.slnx
 ```
 
-The live tests call a real Ollama with `bge-m3` pulled. The embedding test checks that bge-m3 returns 1024-d normalised vectors and ranks a related sentence higher; the search test ingests a short lease and checks that a paraphrased question finds the subletting clause in hybrid mode and that exact amounts are found by keyword:
+The live tests call a real Ollama with `bge-m3` pulled. The embedding test checks that bge-m3 returns 1024-d normalised vectors and ranks a related sentence higher; the search test ingests a short lease and checks that a paraphrased question finds the subletting clause in hybrid mode and that exact amounts are found by keyword; the answer test checks that the model's answer about the rent cites the lease passage (`PRIVATERAG_CHAT_MODEL` overrides the chat model):
 
 ```bash
 PRIVATERAG_OLLAMA_TEST=1 dotnet test backend/PrivateRag.slnx
@@ -207,11 +230,11 @@ PRIVATERAG_OLLAMA_TEST=1 dotnet test backend/PrivateRag.slnx
 
 With `PRIVATERAG_TEST_CONNECTION`, the live search test uses that database (it truncates it, like the other integration tests) and `PRIVATERAG_OLLAMA_ENDPOINT` overrides the Ollama URL (default `http://localhost:11434`).
 
-## 9. Continuous integration
+## 10. Continuous integration
 
 `.github/workflows/ci.yml` runs the `backend` and `frontend` jobs on every push and pull request to `main`. Both are required status checks for merging into `main`.
 
-## 10. Troubleshooting
+## 11. Troubleshooting
 
 | Symptom | Cause and fix |
 |---|---|

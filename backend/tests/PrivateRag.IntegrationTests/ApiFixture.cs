@@ -11,6 +11,7 @@ using PrivateRag.Api;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
+using PrivateRag.Application.Chat;
 using PrivateRag.Application.Embeddings;
 using PrivateRag.Infrastructure.Persistence;
 using PrivateRag.TestSupport;
@@ -34,6 +35,9 @@ public sealed class ApiFixture : IAsyncLifetime
 
     public FakeEmbeddingModel Embedding { get; } = new();
 
+    /// <summary>The answer model of the main host (Chat:Enabled=true); set <c>Answer</c> per test.</summary>
+    public FakeChatModel Chat { get; } = new();
+
     public string? ConnectionString { get; private set; }
 
     public string StoragePath { get; } = Path.Combine(Path.GetTempPath(), "privaterag-it-" + Guid.NewGuid().ToString("N"));
@@ -52,6 +56,7 @@ public sealed class ApiFixture : IAsyncLifetime
             builder.UseSetting("DocumentStorage:BasePath", Path.Combine(Path.GetTempPath(), "privaterag-it-noembed-" + Guid.NewGuid().ToString("N")));
             builder.UseSetting("Urls", "http://localhost:0");
             builder.UseSetting("Embedding:Enabled", "false");
+            builder.UseSetting("Chat:Enabled", "false");
             builder.ConfigureServices(services => services.AddSingleton<IStartupFilter, LoopbackRemoteIpFilter>());
         });
 
@@ -111,6 +116,8 @@ public sealed class ApiFixture : IAsyncLifetime
             builder.UseSetting("Embedding:Enabled", "true");
             builder.UseSetting("Embedding:Provider", "ollama");
             builder.UseSetting("Embedding:Model", Embedding.ModelId);
+            builder.UseSetting("Chat:Enabled", "true");
+            builder.UseSetting("Chat:Model", Chat.ModelId);
             // TestServer has no socket, so the admin loopback check needs a remote address.
             builder.ConfigureServices(services => services.AddSingleton<IStartupFilter, LoopbackRemoteIpFilter>());
             builder.ConfigureTestServices(services =>
@@ -118,6 +125,8 @@ public sealed class ApiFixture : IAsyncLifetime
                 // No Ollama in CI: the pipeline talks to the deterministic fake instead.
                 services.RemoveAll<IEmbeddingModel>();
                 services.AddSingleton<IEmbeddingModel>(Embedding);
+                services.RemoveAll<IChatModel>();
+                services.AddSingleton<IChatModel>(Chat);
             });
         });
 

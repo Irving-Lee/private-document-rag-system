@@ -614,3 +614,40 @@ input[type="file"] {
     justify-content: flex-start;
   }
 }
+
+/* Phase 6: Ask your documents */
+.ask-status {
+  font-size: 0.9rem;
+  white-space: nowrap;
+}
+
+.ask-result {
+  margin-top: 1rem;
+}
+
+.ask-answer {
+  white-space: pre-wrap;
+  line-height: 1.6;
+  font-size: 1.02rem;
+}
+
+.citation {
+  border: none;
+  background: none;
+  padding: 0 1px;
+  font: inherit;
+  color: var(--accent, #2563eb);
+  font-weight: 600;
+  cursor: pointer;
+  vertical-align: super;
+  font-size: 0.75em;
+}
+
+.citation:hover,
+.citation:focus-visible {
+  text-decoration: underline;
+}
+
+.ask-sources .search-result {
+  scroll-margin-top: 1rem;
+}

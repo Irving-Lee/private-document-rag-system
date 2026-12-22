@@ -21,9 +21,9 @@ flowchart LR
 | Project | Depends on | Contains |
 |---|---|---|
 | `PrivateRag.Domain` | – | `Document` aggregate, `DocumentPage`, `DocumentChunk`, `DocumentStatus`, `DocumentType`, `ExtractionMethod` |
-| `PrivateRag.Application` | Domain | `IDocumentService`, `IIngestionQueue`, `IDocumentProcessor`, `ITextExtractor`, `IFileStorage`, `IDocumentChunkQueryService`, DTOs, `DocumentValidator`, `StructureParser`, `TextChunker`, `PageMap`, `ChunkingOptions`, `ContextHeaderBuilder`, `EmbeddedText`, `IEmbeddingModel`, `EmbeddingOptions`, `EmbeddingProviderException`, `IChunkEmbeddingStore`, `IEmbeddingModelRegistry`, `IEmbeddingStatusService`, `IEmbeddingReembedService`, `DocumentStorageOptions`, typed exceptions |
-| `PrivateRag.Infrastructure` | Application | `AppDbContext` + configurations, `DocumentService`, `DocumentProcessor`, `ChannelIngestionQueue`, `DocumentTextExtractor`, `LocalFileStorage`, `HttpEmbeddingModel` base with `OllamaEmbeddingModel` and `GeminiEmbeddingModel`, `ChunkEmbeddingPipeline`, `EmbeddingModelRegistry`, `EmbeddingStatusService`, `EmbeddingReembedService`, `ChunkEmbeddingStore`, DI extensions |
-| `PrivateRag.Api` | all | `DocumentsController`, `DocumentChunksController`, `HealthController`, `SystemController`, `GlobalExceptionHandler`, `IngestionWorker`, `DatabaseHealthCheck` |
+| `PrivateRag.Application` | Domain | `IDocumentService`, `IIngestionQueue`, `IDocumentProcessor`, `ITextExtractor`, `IFileStorage`, `IDocumentChunkQueryService`, DTOs, `DocumentValidator`, `StructureParser`, `TextChunker`, `PageMap`, `ChunkingOptions`, `ContextHeaderBuilder`, `EmbeddedText`, `IEmbeddingModel`, `EmbeddingOptions`, `EmbeddingProviderException`, `IChunkEmbeddingStore`, `IEmbeddingModelRegistry`, `IEmbeddingStatusService`, `IEmbeddingReembedService`, `IQueryEmbedder`, `ISearchCandidateSource`, `SearchService`, `ReciprocalRankFusion`, `SnippetBuilder`, `SearchOptions`, `DocumentStorageOptions`, typed exceptions |
+| `PrivateRag.Infrastructure` | Application | `AppDbContext` + configurations, `DocumentService`, `DocumentProcessor`, `ChannelIngestionQueue`, `DocumentTextExtractor`, `LocalFileStorage`, `HttpEmbeddingModel` base with `OllamaEmbeddingModel` and `GeminiEmbeddingModel`, `ChunkEmbeddingPipeline`, `EmbeddingModelRegistry`, `EmbeddingStatusService`, `EmbeddingReembedService`, `ChunkEmbeddingStore`, `QueryEmbedder`, `PostgresSearchCandidateSource`, `AddSearch`, DI extensions |
+| `PrivateRag.Api` | all | `DocumentsController`, `DocumentChunksController`, `SearchController`, `HealthController`, `SystemController`, `AdminEmbeddingsController`, `GlobalExceptionHandler`, `IngestionWorker`, `DatabaseHealthCheck` |
 
 All projects share `Directory.Build.props` (net11.0, nullable enabled, warnings as errors) and `global.json` pins SDK 11.0.101.
 
@@ -119,7 +119,7 @@ Offsets are half-open `[start, end)` into the page-concatenated text; `PageMap` 
 
 Hybrid search (Phase 5, [ADR-0009](adr/0009-hybrid-search.md)) combines two candidate lists and fuses them with Reciprocal Rank Fusion:
 
-1. **Vector side**: `IQueryEmbedder` embeds the query with `EmbeddingPurpose.Query`; `PostgresSearchCandidateSource` returns the top `Search:VectorCandidates` (50) chunks by cosine distance (`<=>`) from the HNSW index.
+1. **Vector side**: `IQueryEmbedder` (Infrastructure `QueryEmbedder`) embeds the query with `EmbeddingPurpose.Query`; `PostgresSearchCandidateSource` returns the top `Search:VectorCandidates` (50) chunks by cosine distance (`<=>`) from the HNSW index.
 2. **Keyword side**: `websearch_to_tsquery('english', @query)` against the generated `document_chunks.search_vector` (section path + chunk text), ranked by `ts_rank`, top `Search:KeywordCandidates` (50).
 3. **Filters** (document types, tags, date range) and `Ready` documents apply to both sides; the vector side uses only vectors of the configured `Embedding:Model`.
 4. **Fusion**: `score = Σ 1 / (60 + rank)` over the lists a chunk appears in; the top `top` results carry the match mode (`vector`, `keyword`, `both`) and raw scores.
@@ -138,7 +138,7 @@ Both lists and the final chunk lookup come from `ISearchCandidateSource` (`Postg
 | `document_chunks.search_vector` | generated `tsvector` of `section_path` + `text_content` (`english`), outside the EF model | GIN |
 | `chunk_embeddings` | `id`, `chunk_id`, `model_id`, `dimensions`, `embedding vector(1024)`, `embedded_at` | PK, unique `(chunk_id, model_id)`, FK cascade to chunks and models, HNSW `vector_cosine_ops` index (m = 16, ef_construction = 64) |
 
-Migrations are `InitialSchema` and `AddPgvectorEmbeddings`. Deleting a document removes its pages, chunks and embeddings (cascade) and then the stored file.
+Migrations are `InitialSchema`, `AddPgvectorEmbeddings` and `AddChunkFullTextSearch`. Deleting a document removes its pages, chunks and embeddings (cascade) and then the stored file.
 
 pgvector: the `AddPgvectorEmbeddings` migration runs `CREATE EXTENSION IF NOT EXISTS vector` before creating the table. The API's data source registers pgvector's `vector` type (`Pgvector` package, `UseVector()`), which requires the extension to exist, so migrations run through a design-time `AppDbContext` factory on a plain connection. EF Core has no pgvector type mapping (`Pgvector.EntityFrameworkCore` targets EF Core 9), so `chunk_embeddings` is outside the EF model and accessed through `ChunkEmbeddingStore` with parameterised SQL. Embeddings are fixed at 1 024 dimensions because pgvector's HNSW index supports at most 2 000 for `vector`; Gemini requests that output size explicitly.
 
@@ -181,7 +181,7 @@ Errors use RFC 9457 ProblemDetails with `type`, `title`, `status`, `detail` and 
 | `Embedding:Endpoint` | `appsettings.json` | `http://localhost:11434` (Ollama) or Google's API base |
 | `Embedding:BatchSize`, `Embedding:MaxRetries`, `Embedding:TimeoutSeconds`, `Embedding:KeepAlive` | `appsettings.json` | 32 / 3 / 120 / `10m` |
 | `Embedding:ApiKey` | user secrets / environment | none (required for Gemini) |
-| `Search:VectorCandidates`, `Search:KeywordCandidates`, `Search:RrfK` | `appsettings.json` | 50 / 50 / 60 |
+| `Search:VectorCandidates`, `Search:KeywordCandidates`, `Search:RrfK`, `Search:KeywordLanguage` | `appsettings.json` | 50 / 50 / 60 / `english` |
 | `Search:DefaultTop`, `Search:MaxTop`, `Search:MaxQueryLength`, `Search:SnippetLength` | `appsettings.json` | 10 / 50 / 500 / 300 |
 | `NEXT_PUBLIC_API_BASE_URL` | frontend `.env.local` | `http://localhost:5000` |
 
@@ -189,7 +189,7 @@ No secrets are stored in the repository. PostgreSQL credentials live in `.env` (
 
 ## 12. Frontend
 
-The UI (`frontend/src`) is a single dashboard page composed of `HealthSection` and `DocumentsSection`. `lib/apiClient.ts` wraps `fetch` with a base URL and a typed `ApiError` that parses ProblemDetails; `lib/api.ts` and `lib/documents.ts` expose health, embedding status, configuration and document calls. The page shows health, database and embedding cards (the latter with a live provider probe). `DocumentsSection` provides upload with metadata, a status table with badges ("Embedding 12/45" while vectors are written, vector count and model when ready), polling while documents are transient, page-based text preview, paged chunk inspection (section path, context header, embedded-with badge), reindex and delete, each with its own error message.
+The UI (`frontend/src`) is a single dashboard page composed of `HealthSection`, `SearchSection` and `DocumentsSection`. `lib/apiClient.ts` wraps `fetch` with a base URL and a typed `ApiError` that parses ProblemDetails; `lib/api.ts`, `lib/documents.ts` and `lib/search.ts` expose health, embedding status, configuration, document and search calls. The page shows health, database and embedding cards (the latter with a live provider probe). `SearchSection` provides the query box, type/tag/date filters, result cards with document name, page range, section path, a snippet with highlighted terms and a vector/keyword/both badge, a full-chunk toggle, and a notice when results are keyword-only. `DocumentsSection` provides upload with metadata, a status table with badges ("Embedding 12/45" while vectors are written, vector count and model when ready), polling while documents are transient, page-based text preview, paged chunk inspection (section path, context header, embedded-with badge), reindex and delete, each with its own error message.
 
 ## 13. CI and quality gates
 
@@ -206,8 +206,8 @@ The UI (`frontend/src`) is a single dashboard page composed of `HealthSection` a
 
 | Area | Current state | Next step |
 |---|---|---|
-| Embeddings | Full pipeline: chunks embedded after `Chunking`, vectors stored in pgvector, reuse on reindex, bulk re-embed endpoint, status card | Query embedding and vector search (Phase 5) ([ADR-0002](adr/0002-vector-store-pgvector.md), [ADR-0003](adr/0003-local-first-llm.md), [ADR-0008](adr/0008-structure-aware-chunking-and-embeddings.md)) |
-| Search | Hybrid search API done; UI search view in progress | frontend search view |
+| Search | Hybrid search API and UI done; RRF over 50 candidates per side, no reranker ([ADR-0009](adr/0009-hybrid-search.md)) | Cross-encoder reranking once an evaluation harness (M2) can measure quality |
+| Answers | Search returns ranked chunks | Answers with citations and an LLM (Phase 6) |
 | Chunking | Structure-aware blocks with section paths; token counts estimated from characters | Exact token counts from the bge-m3 tokenizer; tune sizes once retrieval quality can be measured |
 | Encryption | Plaintext on disk and in the database | Envelope encryption for files ([ADR-0006](adr/0006-encryption-at-rest.md)) |
 | Auth | Single local user, no auth | Local accounts if the app is ever exposed beyond localhost |

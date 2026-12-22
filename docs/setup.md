@@ -81,7 +81,7 @@ dotnet run --project backend/src/PrivateRag.Api
 
 Uploaded files are written to `storage/documents` relative to the working directory of `dotnet run` (by default `backend/src/PrivateRag.Api/storage/documents`). The folder is git-ignored.
 
-## 4. Embeddings (optional)
+## 5. Embeddings (optional)
 
 Embedding is off by default (`Embedding:Enabled = false`), so the API starts and works without Ollama. When enabled, every uploaded (or reindexed) document goes `Chunking → Embedding → Ready`; the status column shows "Embedding 12/45" while vectors are written. If the provider is down the document ends `Failed` with its chunks kept, and "Reindex" retries.
 
@@ -133,40 +133,32 @@ curl -X POST http://localhost:5000/api/admin/embeddings/reindex
 
 It reindexes every `Ready` or `Failed` document. Vectors of the old model are kept side by side. The endpoint only accepts loopback callers; behind a reverse proxy add authentication before exposing it.
 
-## 5. Run the frontend
+## 6. Search
+
+`POST /api/search` takes `{ query, top?, docTypes?, tags?, documentDateFrom?, documentDateTo? }` and returns fused results; the UI search box above the document list uses it.
 
 ```bash
-cd frontend
-npm ci
-npm run dev
+curl -s http://localhost:5000/api/search -H "Content-Type: application/json" \
+  -d '{"query": "can I sublet", "docTypes": ["Lease"], "top": 5}'
 ```
 
-The UI uses `NEXT_PUBLIC_API_BASE_URL` (default `http://localhost:5000`) and is served at http://localhost:3000. If you change the frontend origin, add it to `Cors:AllowedOrigins` in `backend/src/PrivateRag.Api/appsettings.json`.
+`mode` is `hybrid` when the query was embedded, otherwise `keyword` with a `notice` (embedding disabled, or Ollama not running). Search keeps working without Ollama, it just misses paraphrases.
 
-## 6. Tests
-
-```bash
-dotnet test backend/PrivateRag.slnx
-```
-
-| Project | What it covers | Needs |
+| Setting | Default | Meaning |
 |---|---|---|
-| `PrivateRag.Application.Tests` | structure parser, chunker (overlap, surrogate pairs, whitespace), context header, page map, validator, embedding entities, embedding options | nothing |
-| `PrivateRag.Api.Tests` | `/health`, `/health/live`, configuration binding | nothing |
-| `PrivateRag.Infrastructure.Tests` | adapters (request shape, batching, retries, error mapping, health checks, key never in URLs), embedding pipeline (reuse by text hash, batching, progress), DI registration | nothing; the live bge-m3 test runs only with `PRIVATERAG_OLLAMA_TEST=1` and a running Ollama |
-| `PrivateRag.IntegrationTests` | upload → process → chunks, dedupe, reindex, validation, delete; pgvector schema and `ChunkEmbeddingStore`; embedding pipeline with a fake model (vectors stored, reuse on reindex, provider failure → `Failed`, bulk reindex, embedding disabled) | Docker (Testcontainers `pgvector/pgvector:pg16`) |
+| `Search:VectorCandidates` / `Search:KeywordCandidates` | `50` / `50` | chunks per ranked list before fusion |
+| `Search:RrfK` | `60` | Reciprocal Rank Fusion constant |
+| `Search:DefaultTop` / `Search:MaxTop` | `10` / `50` | page size |
+| `Search:MaxQueryLength` | `500` | longest query |
+| `Search:SnippetLength` | `300` | snippet characters |
+| `Search:KeywordLanguage` | `english` | PostgreSQL text search configuration for `search_vector` |
 
-If Docker cannot run containers (some CI sandboxes, WSL without nested Docker), point the integration tests at an existing database:
+Changing `Search:KeywordLanguage` requires recreating the generated `search_vector` column with a new migration; existing English deployments do not need it.
 
-```bash
-PRIVATERAG_TEST_CONNECTION="Host=localhost;Port=5432;Database=private_rag;Username=appuser;Password=..." \
-  dotnet test backend/PrivateRag.slnx
-```
-
-The live embedding test calls a real Ollama (it checks that bge-m3 returns 1024-d normalised vectors and ranks a related sentence higher):
+**After switching the embedding model** (`Embedding:Model`): the vector side only searches vectors of the configured model, so documents embedded with the old model are findable by keyword only until you reindex:
 
 ```bash
-PRIVATERAG_OLLAMA_TEST=1 dotnet test backend/tests/PrivateRag.Infrastructure.Tests
+curl -X POST http://localhost:5000/api/admin/embeddings/reindex
 ```
 
 Frontend:
@@ -177,11 +169,49 @@ npm run lint
 npm run build
 ```
 
-## 7. Continuous integration
+## 7. Run the frontend
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+The UI uses `NEXT_PUBLIC_API_BASE_URL` (default `http://localhost:5000`) and is served at http://localhost:3000. If you change the frontend origin, add it to `Cors:AllowedOrigins` in `backend/src/PrivateRag.Api/appsettings.json`.
+
+## 8. Tests
+
+```bash
+dotnet test backend/PrivateRag.slnx
+```
+
+| Project | What it covers | Needs |
+|---|---|---|
+| `PrivateRag.Application.Tests` | structure parser, chunker (overlap, surrogate pairs, whitespace), context header, page map, validator, embedding entities, embedding options | nothing |
+| `PrivateRag.Api.Tests` | `/health`, `/health/live`, configuration binding | nothing |
+| `PrivateRag.Infrastructure.Tests` | adapters (request shape, batching, retries, error mapping, health checks, key never in URLs), embedding pipeline (reuse by text hash, batching, progress), DI registration | nothing; the live bge-m3 test runs only with `PRIVATERAG_OLLAMA_TEST=1` and a running Ollama |
+| `PrivateRag.IntegrationTests` | upload → process → chunks, dedupe, reindex, validation, delete; pgvector schema and `ChunkEmbeddingStore`; embedding pipeline with a fake model (vectors stored, reuse on reindex, provider failure → `Failed`, bulk reindex, embedding disabled); hybrid search (keyword and vector hits, filters, keyword-only fallbacks, not-Ready excluded); opt-in live search test with real bge-m3 | Docker (Testcontainers `pgvector/pgvector:pg16`) |
+
+If Docker cannot run containers (some CI sandboxes, WSL without nested Docker), point the integration tests at an existing database:
+
+```bash
+PRIVATERAG_TEST_CONNECTION="Host=localhost;Port=5432;Database=private_rag;Username=appuser;Password=..." \
+  dotnet test backend/PrivateRag.slnx
+```
+
+The live tests call a real Ollama with `bge-m3` pulled. The embedding test checks that bge-m3 returns 1024-d normalised vectors and ranks a related sentence higher; the search test ingests a short lease and checks that a paraphrased question finds the subletting clause in hybrid mode and that exact amounts are found by keyword:
+
+```bash
+PRIVATERAG_OLLAMA_TEST=1 dotnet test backend/PrivateRag.slnx
+```
+
+With `PRIVATERAG_TEST_CONNECTION`, the live search test uses that database (it truncates it, like the other integration tests) and `PRIVATERAG_OLLAMA_ENDPOINT` overrides the Ollama URL (default `http://localhost:11434`).
+
+## 9. Continuous integration
 
 `.github/workflows/ci.yml` runs the `backend` and `frontend` jobs on every push and pull request to `main`. Both are required status checks for merging into `main`.
 
-## 8. Troubleshooting
+## 10. Troubleshooting
 
 | Symptom | Cause and fix |
 |---|---|
@@ -194,3 +224,4 @@ npm run build
 | CORS error in the browser | Frontend origin missing from `Cors:AllowedOrigins` |
 | `ollama` connection refused / "pull the model" | Ollama is not running (`ollama serve`) or `bge-m3` is missing (`ollama pull bge-m3`) |
 | Embedding request times out on first use | The model is still loading; raise `Embedding:TimeoutSeconds` or warm it up with `ollama run bge-m3 --keepalive 10m "ping"` |
+| Search results say "keyword results only" | Embedding is disabled or Ollama is down; paraphrases need vectors, exact words do not |

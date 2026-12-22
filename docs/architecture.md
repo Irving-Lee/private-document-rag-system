@@ -21,9 +21,11 @@ flowchart LR
 | Project | Depends on | Contains |
 |---|---|---|
 | `PrivateRag.Domain` | – | `Document` aggregate, `DocumentPage`, `DocumentChunk`, `DocumentStatus`, `DocumentType`, `ExtractionMethod` |
-| `PrivateRag.Application` | Domain | `IDocumentService`, `IIngestionQueue`, `IDocumentProcessor`, `ITextExtractor`, `IFileStorage`, `IDocumentChunkQueryService`, DTOs, `DocumentValidator`, `StructureParser`, `TextChunker`, `PageMap`, `ChunkingOptions`, `ContextHeaderBuilder`, `EmbeddedText`, `IEmbeddingModel`, `EmbeddingOptions`, `EmbeddingProviderException`, `IChunkEmbeddingStore`, `IEmbeddingModelRegistry`, `IEmbeddingStatusService`, `IEmbeddingReembedService`, `IQueryEmbedder`, `ISearchCandidateSource`, `SearchService`, `IChatModel`, `PromptBuilder`, `AnswerService`, `IQueryRewriter`, `QueryRewriter`, `IConversationStore`, `ConversationAnswerService`, `ChatOptions`, `ReciprocalRankFusion`, `SnippetBuilder`, `SearchOptions`, `DocumentStorageOptions`, typed exceptions |
+| `PrivateRag.Application` | Domain | `IDocumentService`, `IIngestionQueue`, `IDocumentProcessor`, `ITextExtractor`, `IFileStorage`, `IDocumentChunkQueryService`, DTOs, `DocumentValidator`, `StructureParser`, `TextChunker`, `PageMap`, `ChunkingOptions`, `ContextHeaderBuilder`, `EmbeddedText`, `IEmbeddingModel`, `EmbeddingOptions`, `EmbeddingProviderException`, `IChunkEmbeddingStore`, `IEmbeddingModelRegistry`, `IEmbeddingStatusService`, `IEmbeddingReembedService`, `IQueryEmbedder`, `ISearchCandidateSource`, `SearchService`, `IChatModel`, `PromptBuilder`, `AnswerService`, `IQueryRewriter`, `QueryRewriter`, `IConversationStore`, `ConversationAnswerService`, `ChatOptions`, `ReciprocalRankFusion`, `SnippetBuilder`, `SearchOptions`, `DocumentStorageOptions`, typed exceptions, `GoldenSet` with `MetricsMath` and `AnswerJudge` (evaluation) |
 | `PrivateRag.Infrastructure` | Application | `AppDbContext` + configurations, `DocumentService`, `DocumentProcessor`, `ChannelIngestionQueue`, `DocumentTextExtractor`, `LocalFileStorage`, `HttpEmbeddingModel` base with `OllamaEmbeddingModel` and `GeminiEmbeddingModel`, `ChunkEmbeddingPipeline`, `EmbeddingModelRegistry`, `EmbeddingStatusService`, `EmbeddingReembedService`, `ChunkEmbeddingStore`, `QueryEmbedder`, `PostgresSearchCandidateSource`, `OllamaChatModel`, `LlmQueryRewriter`, `NoOpQueryRewriter`, `PostgresConversationStore`, `AddSearch`, `AddChat`, DI extensions |
 | `PrivateRag.Api` | all | `DocumentsController`, `DocumentChunksController`, `SearchController`, `AnswerController`, `ConversationsController`, `HealthController`, `SystemController`, `AdminEmbeddingsController`, `GlobalExceptionHandler`, `IngestionWorker`, `DatabaseHealthCheck` |
+
+`backend/tests/PrivateRag.Evaluation` (console app, not a test project) depends on Application and Infrastructure and drives the real services over the golden set ([ADR-0012](adr/0012-rag-evaluation-harness.md)).
 
 All projects share `Directory.Build.props` (net11.0, nullable enabled, warnings as errors) and `global.json` pins SDK 11.0.101.
 
@@ -135,6 +137,10 @@ Answers (Phase 6, [ADR-0010](adr/0010-answers-with-verified-citations.md)) reuse
 
 Phase 7 ([ADR-0011](adr/0011-follow-up-conversations.md)) stores conversations in PostgreSQL (`conversations`, `conversation_messages`; `PostgresConversationStore`, sources as JSON with the answer). `ConversationsController` exposes create/list/get/delete and `/ask`/`/stream`; `ConversationAnswerService` loads the conversation (404 missing, 409 at `Chat:MaxMessagesPerConversation`), builds the search query with `IQueryRewriter`: the first turn uses the question, later turns call `LlmQueryRewriter` (last 4 turns, temperature 0, own timeout) and validate the output (`QueryRewriter.Clean/Reject`: empty, too long, citations, not-found text, unchanged follow-up, dropped numbers), falling back to `follow-up + previous search query` on any failure. The answer prompt is system + the last 6 turns (`PromptBuilder.HistoryMessages`, markers stripped, 4 000 characters) + the numbered sources; citation verification is unchanged. The stream starts with `meta` (`searchQuery`, `rewritten`, `fallback`); the user and assistant messages are stored together when the answer completes. `SseWriter` frames events for both streaming controllers.
 
+## 8c. Evaluation
+
+Phase 8 ([ADR-0012](adr/0012-rag-evaluation-harness.md)) adds `samples/eval/` (10 synthetic documents, `golden.json` with 73 items, `baseline.json`) and the `PrivateRag.Evaluation` console runner. It drops and recreates the schema of a dedicated database (`private_rag_eval`), runs the migrations, uploads the corpus through `IDocumentService` and `IngestionWorker`, and runs every item through `SearchService`, `AnswerService` or `ConversationAnswerService` with the real Ollama models. Relevance is "chunk from the expected document that contains the expected evidence passage"; `GoldenSet.Validate` checks every expectation against the extracted text before the run. `MetricsMath` computes Recall@1/3/8, MRR and nearest-rank percentiles; `AnswerJudge` grades faithfulness and correctness with temperature 0 and strict JSON, and deterministic required-term and refusal checks gate the result. `--retrieval-only` (used by CI) needs only `bge-m3`; `--baseline` exits 1 when a metric falls below the baseline minus its tolerance (0.02 retrieval, 0.03 answers). The runner pins its own chunk sizes so retrieval is measured per passage. How to run it and the current numbers: [phase-8.md](phase-8.md).
+
 ## 9. Database schema
 
 | Table | Key columns | Indexes |
@@ -219,16 +225,17 @@ The UI (`frontend/src`) is a single dashboard page composed of `ChatSection`, `S
 |---|---|
 | `backend` | checkout, .NET 11.0.x SDK, `dotnet build` (Release, warnings as errors), `dotnet test` (integration tests use Testcontainers PostgreSQL 16; the live Ollama test is skipped) |
 | `frontend` | checkout, Node 22 with npm cache, `npm ci`, `npm run lint`, `npm run build` |
+| `evaluation` | checkout, .NET 11.0.x, `pgvector/pgvector:0.8.1-pg16` and `ollama/ollama:0.40.25` service containers, pull `bge-m3`, `--validate-only`, `--retrieval-only --baseline samples/eval/baseline.json`, upload results artifact |
 
-`main` is protected and requires both jobs to pass.
+`main` is protected and requires all three jobs to pass.
 
 ## 14. Known limitations and next steps
 
 | Area | Current state | Next step |
 |---|---|---|
-| Search | Hybrid search API and UI done; RRF over 50 candidates per side, no reranker ([ADR-0009](adr/0009-hybrid-search.md)) | Cross-encoder reranking once an evaluation harness (M2) can measure quality |
-| Answers | Answers with verified citations, local qwen2.5:7b-instruct, SSE streaming ([ADR-0010](adr/0010-answers-with-verified-citations.md)); follow-up conversations with query rewriting and fallback ([ADR-0011](adr/0011-follow-up-conversations.md)) | Evaluation harness for answer and rewrite quality, optional reranker, conversation summaries for long chats |
-| Chunking | Structure-aware blocks with section paths; token counts estimated from characters | Exact token counts from the bge-m3 tokenizer; tune sizes once retrieval quality can be measured |
+| Search | Hybrid search API and UI done; RRF over 50 candidates per side, no reranker ([ADR-0009](adr/0009-hybrid-search.md)) | Cross-encoder reranking, measured with the evaluation harness ([ADR-0012](adr/0012-rag-evaluation-harness.md)) |
+| Answers | Answers with verified citations, local qwen2.5:7b-instruct, SSE streaming ([ADR-0010](adr/0010-answers-with-verified-citations.md)); follow-up conversations with query rewriting and fallback ([ADR-0011](adr/0011-follow-up-conversations.md)) | Retrieval is gated in CI; full answer and judge runs are local ([docs/phase-8.md](phase-8.md)); optional reranker, conversation summaries for long chats |
+| Chunking | Structure-aware blocks with section paths; token counts estimated from characters | Exact token counts from the bge-m3 tokenizer; tune sizes with the evaluation harness |
 | Encryption | Plaintext on disk and in the database | Envelope encryption for files ([ADR-0006](adr/0006-encryption-at-rest.md)) |
 | Auth | Single local user, no auth | Local accounts if the app is ever exposed beyond localhost |
 | Queue durability | In-memory; restart resumes transient docs | Outbox table if several API instances are ever needed |

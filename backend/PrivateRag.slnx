@@ -10,6 +10,7 @@
     <Project Path="tests/PrivateRag.Application.Tests/PrivateRag.Application.Tests.csproj" />
     <Project Path="tests/PrivateRag.Infrastructure.Tests/PrivateRag.Infrastructure.Tests.csproj" />
     <Project Path="tests/PrivateRag.IntegrationTests/PrivateRag.IntegrationTests.csproj" />
+    <Project Path="tests/PrivateRag.Evaluation/PrivateRag.Evaluation.csproj" />
     <Project Path="tests/PrivateRag.TestSupport/PrivateRag.TestSupport.csproj" />
   </Folder>
 </Solution>

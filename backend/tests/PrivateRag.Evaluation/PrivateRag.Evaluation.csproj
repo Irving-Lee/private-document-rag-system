@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>PrivateRag.Evaluation</RootNamespace>
+    <AssemblyName>PrivateRag.Evaluation</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Composition root: the ingestion worker lives in the API project. -->
+    <ProjectReference Include="..\..\src\PrivateRag.Api\PrivateRag.Api.csproj" />
+    <ProjectReference Include="..\..\src\PrivateRag.Infrastructure\PrivateRag.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -16,6 +16,7 @@ A local-first system for ingesting private documents (leases, policies, contract
 | 5 | Hybrid search: full-text index, vector + keyword candidates, Reciprocal Rank Fusion, filters, search UI, tests ([ADR-0009](docs/adr/0009-hybrid-search.md)) | Done |
 | 6 | Answers with citations: local Ollama model (qwen2.5:7b-instruct), verified `[n]` citations, SSE streaming, Ask UI ([ADR-0010](docs/adr/0010-answers-with-verified-citations.md)) | Done |
 | 7 | Follow-up conversations: PostgreSQL conversation store, query rewriting with fallback, history-aware prompt, Chat UI ([ADR-0011](docs/adr/0011-follow-up-conversations.md)) | Done |
+| 8 | RAG evaluation harness: synthetic corpus, 73-item golden set, metrics and LLM judge, console runner, CI retrieval gate ([ADR-0012](docs/adr/0012-rag-evaluation-harness.md)) | In review |
 
 ## Stack
 
@@ -39,14 +40,16 @@ backend/
   src/PrivateRag.Domain          Document aggregate, pages, chunks, lifecycle rules
   src/PrivateRag.Infrastructure  EF Core, file storage, PDF/text extraction, queue, processor,
                                  embedding adapters (Ollama, Gemini), chat model (Ollama), conversation store
-  tests/PrivateRag.Application.Tests      structure parser, chunker, context header, page map, validator, embedding options, RRF, snippet, search validation, lifecycle, chat, conversations and the fallback (259)
+  tests/PrivateRag.Application.Tests      structure parser, chunker, context header, page map, validator, embedding options, RRF, snippet, search validation, lifecycle, chat, conversations, the fallback and evaluation (292)
   tests/PrivateRag.Api.Tests              health endpoints, configuration binding, search, ask and conversation endpoints (31)
-  tests/PrivateRag.Infrastructure.Tests   adapters, health checks, batching, retries, embedding pipeline, query embedder, chat model, registration (49)
+  tests/PrivateRag.Infrastructure.Tests   adapters, health checks, batching, retries, embedding pipeline, query embedder, chat model, registration (50)
   tests/PrivateRag.TestSupport            fakes shared by the test projects (FakeEmbeddingModel, FakeChatModel, FakeSearchService, fakes for chat and conversations)
   tests/PrivateRag.IntegrationTests       end-to-end, pgvector storage, embedding pipeline, hybrid search and conversations against real PostgreSQL (35)
+  tests/PrivateRag.Evaluation             console runner for the golden set (not a test project)
 frontend/                        Next.js UI (src/app, src/components, src/lib)
+samples/eval/                    synthetic evaluation corpus, golden.json, baseline.json
 docs/                            architecture, setup, phase notes, adr/
-.github/workflows/ci.yml         backend + frontend CI
+.github/workflows/ci.yml         backend + frontend + retrieval evaluation CI
 docker-compose.yml               local PostgreSQL with pgvector
 ```
 
@@ -71,7 +74,7 @@ npm ci && npm run dev         # http://localhost:3000
 
 Optional, for local embeddings and semantic search: install [Ollama](https://ollama.com), run `ollama pull bge-m3` and set `Embedding__Enabled=true` before `dotnet run`. Uploaded documents are then embedded after chunking; reindexing reuses vectors of unchanged chunks. Without it, search still works on exact words (keyword-only mode). See [docs/setup.md](docs/setup.md#5-embeddings-optional).
 
-Tests: `dotnet test backend/PrivateRag.slnx`. Integration tests start a disposable PostgreSQL container through Testcontainers; if Docker is unavailable, set `PRIVATERAG_TEST_CONNECTION` to an existing database instead. Full instructions are in [docs/setup.md](docs/setup.md).
+Tests: `dotnet test backend/PrivateRag.slnx`. Retrieval quality: `dotnet run --project backend/tests/PrivateRag.Evaluation -- --retrieval-only --baseline samples/eval/baseline.json` (needs `bge-m3` and an empty `private_rag_eval` database; see [docs/phase-8.md](docs/phase-8.md)). Integration tests start a disposable PostgreSQL container through Testcontainers; if Docker is unavailable, set `PRIVATERAG_TEST_CONNECTION` to an existing database instead. Full instructions are in [docs/setup.md](docs/setup.md).
 
 `dotnet ef` runs through a design-time factory: it uses `ConnectionStrings__DefaultConnection` when set, otherwise the user secret above. Upgrading from a `postgres:16` volume: `docker compose pull && docker compose up -d`, then `dotnet ef database update`.
 
@@ -117,7 +120,8 @@ Documents with an identical content hash are not stored twice; the upload return
 
 - [Architecture](docs/architecture.md)
 - [Local setup and troubleshooting](docs/setup.md)
-- Phase notes: [Phase 1](docs/phase-1.md), [Phase 2](docs/phase-2.md), [Phase 3](docs/phase-3.md), [Phase 3.1](docs/phase-3-1.md), [Phase 4](docs/phase-4.md), [Phase 5](docs/phase-5.md), [Phase 6](docs/phase-6.md), [Phase 7](docs/phase-7.md)
+- Phase notes: [Phase 1](docs/phase-1.md), [Phase 2](docs/phase-2.md), [Phase 3](docs/phase-3.md), [Phase 3.1](docs/phase-3-1.md), [Phase 4](docs/phase-4.md), [Phase 5](docs/phase-5.md), [Phase 6](docs/phase-6.md), [Phase 7](docs/phase-7.md), [Phase 8](docs/phase-8.md)
 - Answers with citations: [ADR-0010](docs/adr/0010-answers-with-verified-citations.md)
 - Follow-up conversations: [ADR-0011](docs/adr/0011-follow-up-conversations.md)
-- Architecture decision records: [modular monolith](docs/adr/0001-modular-monolith.md), [pgvector](docs/adr/0002-vector-store-pgvector.md), [local-first LLM](docs/adr/0003-local-first-llm.md), [React UI](docs/adr/0004-ui-react-nextjs.md), [fixed-window chunking (superseded)](docs/adr/0005-chunking-strategy.md), [encryption at rest](docs/adr/0006-encryption-at-rest.md), [PDF library](docs/adr/0007-pdf-library-pdfpig.md), [structure-aware chunking and embeddings](docs/adr/0008-structure-aware-chunking-and-embeddings.md), [hybrid search](docs/adr/0009-hybrid-search.md), [answers with citations](docs/adr/0010-answers-with-verified-citations.md), [follow-up conversations](docs/adr/0011-follow-up-conversations.md)
+- Evaluation harness: [ADR-0012](docs/adr/0012-rag-evaluation-harness.md)
+- Architecture decision records: [modular monolith](docs/adr/0001-modular-monolith.md), [pgvector](docs/adr/0002-vector-store-pgvector.md), [local-first LLM](docs/adr/0003-local-first-llm.md), [React UI](docs/adr/0004-ui-react-nextjs.md), [fixed-window chunking (superseded)](docs/adr/0005-chunking-strategy.md), [encryption at rest](docs/adr/0006-encryption-at-rest.md), [PDF library](docs/adr/0007-pdf-library-pdfpig.md), [structure-aware chunking and embeddings](docs/adr/0008-structure-aware-chunking-and-embeddings.md), [hybrid search](docs/adr/0009-hybrid-search.md), [answers with citations](docs/adr/0010-answers-with-verified-citations.md), [follow-up conversations](docs/adr/0011-follow-up-conversations.md), [evaluation harness](docs/adr/0012-rag-evaluation-harness.md)

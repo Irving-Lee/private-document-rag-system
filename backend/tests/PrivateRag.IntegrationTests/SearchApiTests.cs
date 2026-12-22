@@ -278,6 +278,9 @@ public sealed class SearchApiTests
         document.Chunks.Add(chunk);
 
         using var scope = _fixture.CreateScope();
+        // chunk_embeddings references embedding_models, so the fake model needs its row first.
+        await scope.ServiceProvider.GetRequiredService<IEmbeddingModelRegistry>()
+            .EnsureRegisteredAsync(_fixture.Embedding);
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         db.Documents.Add(document);
         await db.SaveChangesAsync();

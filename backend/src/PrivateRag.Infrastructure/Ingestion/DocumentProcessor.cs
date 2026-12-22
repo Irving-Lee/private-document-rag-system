@@ -8,10 +8,13 @@ using Npgsql;
 using PrivateRag.Application.Abstractions;
 using PrivateRag.Application.Chunks;
 using PrivateRag.Application.Embeddings;
+using PrivateRag.Application.Configuration;
 using PrivateRag.Application.Ingestion;
+using PrivateRag.Application.Ocr;
 using PrivateRag.Domain.Entities;
 using PrivateRag.Infrastructure.Embeddings;
 using PrivateRag.Infrastructure.Persistence;
+using PrivateRag.Infrastructure.TextExtraction;
 
 /// <summary>
 /// Extraction, chunking and (when embedding is enabled) embedding for one document
@@ -20,8 +23,17 @@ using PrivateRag.Infrastructure.Persistence;
 /// </summary>
 public sealed class DocumentProcessor : IDocumentProcessor
 {
-    internal const string NoTextMessage =
-        "No extractable text was found in this document. Scanned files need OCR, which is not available yet.";
+    internal const string NoTextMessageOcrDisabled =
+        "No extractable text was found in this document. Scanned files and images need OCR: enable Ocr:Enabled (requires Tesseract, see docs/setup.md) and reindex.";
+
+    internal const string NoTextMessageOcrEnabled =
+        "No text was found in this document, even with OCR. The file may be blank or unreadable.";
+
+    internal const string OcrUnavailableMessage =
+        "OCR is not available: install Tesseract and add it to PATH (or set Ocr:ExecutablePath, see docs/setup.md), then reindex.";
+
+    internal const string OcrTimeoutMessage =
+        "OCR did not finish in time. Increase Ocr:TimeoutSecondsPerPage or upload a smaller file, then reindex.";
 
     internal const string ProcessingFailedMessage =
         "Processing failed. The file was stored and can be reindexed once the problem is fixed.";
@@ -34,6 +46,7 @@ public sealed class DocumentProcessor : IDocumentProcessor
     private readonly ITextExtractor _textExtractor;
     private readonly ITextChunker _textChunker;
     private readonly ChunkingOptions _chunkingOptions;
+    private readonly OcrOptions _ocrOptions;
     private readonly ChunkEmbeddingPipeline? _embeddingPipeline;
     private readonly ILogger<DocumentProcessor> _logger;
 
@@ -43,6 +56,7 @@ public sealed class DocumentProcessor : IDocumentProcessor
         ITextExtractor textExtractor,
         ITextChunker textChunker,
         IOptions<ChunkingOptions> chunkingOptions,
+        IOptions<OcrOptions> ocrOptions,
         IServiceProvider serviceProvider,
         ILogger<DocumentProcessor> logger)
     {
@@ -52,6 +66,8 @@ public sealed class DocumentProcessor : IDocumentProcessor
         _textChunker = textChunker;
         _chunkingOptions = chunkingOptions.Value;
         _chunkingOptions.Validate();
+        _ocrOptions = ocrOptions.Value;
+        _ocrOptions.Validate();
         // Registered only when Embedding:Enabled is true.
         _embeddingPipeline = serviceProvider.GetService<ChunkEmbeddingPipeline>();
         _logger = logger;
@@ -109,10 +125,13 @@ public sealed class DocumentProcessor : IDocumentProcessor
 
             if (!pages.Any(page => !string.IsNullOrWhiteSpace(page.Text)))
             {
-                document.MarkFailed(NoTextMessage, DateTimeOffset.UtcNow);
+                document.MarkFailed(_ocrOptions.Enabled ? NoTextMessageOcrEnabled : NoTextMessageOcrDisabled, DateTimeOffset.UtcNow);
                 await _db.SaveChangesAsync(cancellationToken);
                 return;
             }
+
+            // Low OCR confidence is a warning, not a failure (ADR-0013, D6).
+            document.SetWarning(OcrWarning.Build(pages, _ocrOptions.LowConfidenceThreshold), DateTimeOffset.UtcNow);
 
             document.StartChunking(DateTimeOffset.UtcNow);
             BuildChunks(document, pages);
@@ -165,6 +184,22 @@ public sealed class DocumentProcessor : IDocumentProcessor
                 document.EmbeddedChunkCount,
                 document.EmbeddingModelId,
                 reused);
+        }
+        catch (OcrUnavailableException exception)
+        {
+            // Fixable by the user (install Tesseract); the file is kept and can be reindexed.
+            _logger.LogWarning(exception, "OCR is unavailable for document {DocumentId}", documentId);
+            await FailAsync(document, quarantine: null, OcrUnavailableMessage, cancellationToken);
+        }
+        catch (OcrTimeoutException exception)
+        {
+            _logger.LogWarning(exception, "OCR timed out for document {DocumentId}", documentId);
+            await FailAsync(document, quarantine: null, OcrTimeoutMessage, cancellationToken);
+        }
+        catch (OcrLimitException exception)
+        {
+            _logger.LogWarning(exception, "Document {DocumentId} needs OCR on more pages than allowed", documentId);
+            await FailAsync(document, quarantine: null, exception.Message, cancellationToken);
         }
         catch (EncryptedDocumentException exception)
         {
@@ -247,6 +282,9 @@ public sealed class DocumentProcessor : IDocumentProcessor
     }
 
     private async Task FailAsync(Document document, string? quarantine, CancellationToken cancellationToken)
+        => await FailAsync(document, quarantine, ProcessingFailedMessage, cancellationToken);
+
+    private async Task FailAsync(Document document, string? quarantine, string message, CancellationToken cancellationToken)
     {
         // Chunks/pages added in the failed save must not be retried; detach them.
         foreach (var entry in _db.ChangeTracker.Entries<DocumentChunk>().ToList())
@@ -270,7 +308,7 @@ public sealed class DocumentProcessor : IDocumentProcessor
 
         if (quarantine is null)
         {
-            document.MarkFailed(ProcessingFailedMessage, DateTimeOffset.UtcNow);
+            document.MarkFailed(message, DateTimeOffset.UtcNow);
         }
         else
         {

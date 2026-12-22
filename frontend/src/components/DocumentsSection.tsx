@@ -465,6 +465,11 @@ export default function DocumentsSection() {
                         {document.errorMessage && document.status !== "Ready" && (
                           <p className="bad compact">{document.errorMessage}</p>
                         )}
+                        {document.status === "Ready" && document.warning && (
+                          <p className="document-warning compact" role="status">
+                            {document.warning}
+                          </p>
+                        )}
                       </td>
                       <td>{formatDate(document.createdAtUtc)}</td>
                       <td>
@@ -536,6 +541,12 @@ export default function DocumentsSection() {
                 ` — ${textView.content.pages.length} page${textView.content.pages.length === 1 ? "" : "s"}`}
             </p>
 
+            {textView.content.warning && (
+              <p className="document-warning" role="status">
+                {textView.content.warning}
+              </p>
+            )}
+
             {textView.content.status === "Failed" || textView.content.status === "Quarantined" ? (
               <p className="bad">
                 {textView.content.errorMessage ?? "Extraction did not produce any text."}
@@ -547,6 +558,7 @@ export default function DocumentsSection() {
                 <div key={page.pageNumber} className="page-block">
                   <p className="page-label">
                     Page {page.pageNumber} &middot; {page.extractionMethod.toLowerCase()}
+                    {page.ocrConfidence !== null && ` · ${Math.round(page.ocrConfidence)} % confidence`}
                   </p>
                   <pre className="text-preview">{page.text}</pre>
                 </div>

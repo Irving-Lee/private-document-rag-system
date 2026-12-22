@@ -3,24 +3,24 @@
   "Mode": "full",
   "EmbeddingModel": "bge-m3",
   "ChatModel": "qwen2.5:7b-instruct",
-  "Items": 73,
+  "Items": 85,
   "Tolerances": {
     "Retrieval": 0.05,
     "Answer": 0.03
   },
   "Metrics": {
-    "recallAt1": 0.9375,
-    "recallAt3": 0.984375,
+    "recallAt1": 0.92,
+    "recallAt3": 0.9866666666666667,
     "recallAt8": 1,
-    "mrr": 0.9622395833333334,
+    "mrr": 0.9566666666666667,
     "refusalAccuracy": 1,
-    "factsAccuracy": 0.9523809523809523,
-    "answerAccuracy": 0.9344262295081968,
-    "faithfulness": 0.9344262295081968,
+    "factsAccuracy": 0.9459459459459459,
+    "answerAccuracy": 0.8888888888888888,
+    "faithfulness": 0.9166666666666666,
     "rewriteAccuracy": 1,
-    "searchP50Ms": 202,
-    "searchP95Ms": 319,
-    "answerP50Ms": 5747,
-    "answerP95Ms": 57333
+    "searchP50Ms": 220,
+    "searchP95Ms": 336,
+    "answerP50Ms": 61463,
+    "answerP95Ms": 72936
   }
 }

@@ -19,7 +19,8 @@ public sealed record DocumentSummaryDto(
     DateTimeOffset? ProcessedAtUtc,
     int ChunkCount,
     int EmbeddedChunkCount,
-    string? EmbeddingModel);
+    string? EmbeddingModel,
+    string? Warning);
 
 public sealed record UploadResultDto(DocumentSummaryDto Document, bool IsDuplicate);
 
@@ -34,6 +35,7 @@ public sealed record DocumentContentDto(
     string OriginalFileName,
     string Status,
     string? ErrorMessage,
+    string? Warning,
     IReadOnlyList<DocumentPageDto> Pages);
 
 public sealed record DocumentChunkDto(

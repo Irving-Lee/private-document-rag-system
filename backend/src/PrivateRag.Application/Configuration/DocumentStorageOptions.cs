@@ -11,7 +11,8 @@ public sealed class DocumentStorageOptions
 
     public const int MaxTagLength = 64;
 
-    private static readonly string[] DefaultExtensions = [".txt", ".md", ".pdf"];
+    // Image files are OCR documents; without OCR they fail with a clear message.
+    private static readonly string[] DefaultExtensions = [".txt", ".md", ".pdf", ".png", ".jpg", ".jpeg"];
 
     private string[] _allowedExtensions = DefaultExtensions;
 

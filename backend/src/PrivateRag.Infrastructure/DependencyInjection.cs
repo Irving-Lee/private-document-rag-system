@@ -15,6 +15,7 @@ using PrivateRag.Infrastructure.Chunking;
 using PrivateRag.Infrastructure.Documents;
 using PrivateRag.Infrastructure.Embeddings;
 using PrivateRag.Infrastructure.Ingestion;
+using PrivateRag.Infrastructure.Ocr;
 using PrivateRag.Infrastructure.Persistence;
 using PrivateRag.Infrastructure.Storage;
 using PrivateRag.Infrastructure.SystemStatus;
@@ -32,6 +33,7 @@ public static class DependencyInjection
         // Bound here (not only in the API) so every host that builds the infrastructure, such as the evaluation runner, uses the configured values.
         services.Configure<DocumentStorageOptions>(configuration.GetSection(DocumentStorageOptions.SectionName));
         services.Configure<ChunkingOptions>(configuration.GetSection(ChunkingOptions.SectionName));
+        services.Configure<OcrOptions>(configuration.GetSection(OcrOptions.SectionName));
 
         var connectionString = configuration.GetConnectionString("DefaultConnection");
 
@@ -56,11 +58,16 @@ public static class DependencyInjection
             options.UseNpgsql(provider.GetRequiredService<NpgsqlDataSource>()));
 
         services.AddSingleton<IFileStorage, LocalFileStorage>();
+        // OCR (ADR-0013): local Tesseract command-line tool and PDFium page rendering.
+        services.AddSingleton<IProcessRunner, ProcessRunner>();
+        services.AddSingleton<IOcrEngine, TesseractOcrEngine>();
+        services.AddSingleton<IPdfPageRenderer, PdfiumPageRenderer>();
         services.AddSingleton<ITextExtractor, DocumentTextExtractor>();
         services.AddSingleton<ITextChunker, TextChunker>();
         services.AddSingleton<IIngestionQueue, ChannelIngestionQueue>();
 
         services.AddScoped<IDatabaseStatusService, DatabaseStatusService>();
+        services.AddScoped<IOcrStatusService, OcrStatusService>();
         services.AddScoped<IDocumentProcessor, DocumentProcessor>();
         services.AddScoped<IDocumentService, DocumentService>();
         services.AddScoped<IDocumentChunkQueryService, DocumentChunkQueryService>();

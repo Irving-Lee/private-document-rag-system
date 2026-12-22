@@ -22,6 +22,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="..\..\..\samples\eval\docs\scanned-rent-notice.pdf" Link="TestData\scanned-rent-notice.pdf" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\samples\eval\docs\premium-table.pdf" Link="TestData\premium-table.pdf" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\samples\eval\docs\fleet-table.png" Link="TestData\fleet-table.png" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\PrivateRag.Api\PrivateRag.Api.csproj" />
   </ItemGroup>
 

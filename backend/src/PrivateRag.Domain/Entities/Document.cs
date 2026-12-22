@@ -93,6 +93,11 @@ public sealed class Document
 
     public string? QuarantineReason { get; private set; }
 
+    /// <summary>
+    /// User-facing ingestion warning (e.g. low OCR confidence, ADR-0013). Does not affect the status.
+    /// </summary>
+    public string? Warning { get; private set; }
+
     public DateTimeOffset CreatedAtUtc { get; private set; }
 
     public DateTimeOffset? UpdatedAtUtc { get; private set; }
@@ -104,6 +109,9 @@ public sealed class Document
     public List<DocumentChunk> Chunks { get; private set; } = [];
 
     public bool IsTransient => Status.IsTransient();
+
+    /// <summary>Maximum warning length; matches the database column.</summary>
+    public const int MaxWarningLength = 500;
 
     public bool CanReindex => Status is DocumentStatus.Ready or DocumentStatus.Failed;
 
@@ -181,6 +189,18 @@ public sealed class Document
         UpdatedAtUtc = now;
     }
 
+    /// <summary>Sets or clears the ingestion warning; cleared automatically when the document is reindexed.</summary>
+    public void SetWarning(string? warning, DateTimeOffset now)
+    {
+        if (warning is { Length: > MaxWarningLength })
+        {
+            throw new ArgumentException($"The warning cannot be longer than {MaxWarningLength} characters.", nameof(warning));
+        }
+
+        Warning = string.IsNullOrWhiteSpace(warning) ? null : warning.Trim();
+        UpdatedAtUtc = now;
+    }
+
     public void Quarantine(string reason, DateTimeOffset now)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
@@ -218,6 +238,7 @@ public sealed class Document
         Status = DocumentStatus.Uploaded;
         ErrorMessage = null;
         QuarantineReason = null;
+        Warning = null;
         ProcessedAtUtc = null;
         PageCount = 0;
         ChunkCount = 0;

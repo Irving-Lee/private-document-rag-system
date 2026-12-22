@@ -9,6 +9,7 @@
 | Node.js / npm | 22+ / 10+ | |
 | Docker | any recent | runs PostgreSQL; also required by the integration tests unless you set `PRIVATERAG_TEST_CONNECTION` |
 | Ollama | 0.5+ | optional, only for the local `bge-m3` embedding model |
+| Tesseract | 5.x with English data | local OCR for scanned PDFs and images (section 4a); on by default |
 
 ## 1. PostgreSQL
 
@@ -82,6 +83,27 @@ dotnet run --project backend/src/PrivateRag.Api
 | http://localhost:5000/health | JSON status (Phase 0 endpoint) |
 
 Uploaded files are written to `storage/documents` relative to the working directory of `dotnet run` (by default `backend/src/PrivateRag.Api/storage/documents`). The folder is git-ignored.
+
+## 4a. OCR for scanned PDFs and images
+
+Pages of a PDF without a text layer and uploaded images (`.png`, `.jpg`, `.jpeg`) are read with the local [Tesseract](https://github.com/tesseract-ocr/tesseract) command-line tool ([ADR-0013](adr/0013-ocr-and-table-extraction.md)). Nothing leaves the machine. Install it once:
+
+| OS | Install |
+|---|---|
+| Windows | The UB Mannheim build from <https://github.com/UB-Mannheim/tesseract/wiki>; tick "Add to Program PATH" during setup, or set `Ocr__ExecutablePath` to `tesseract.exe` |
+| macOS | `brew install tesseract` |
+| Linux (Debian/Ubuntu) | `sudo apt install tesseract-ocr` |
+
+Check that the backend finds it:
+
+```bash
+curl -s http://localhost:5000/api/system/ocr-status
+# {"enabled":true,"available":true,"version":"tesseract 5.x.y ...","languages":"eng","message":null}
+```
+
+The .NET packages bring PDF rendering (PDFium) and imaging (SkiaSharp); no other install is needed. Settings live in the `Ocr` section of `appsettings.json` (all optional): `Enabled` (true), `ExecutablePath` (`tesseract`), `Languages` (`eng`; use `eng+deu` for German data you installed), `RenderDpi` (200), `MinTextCharacters` (20; pages with less text are OCR'd), `TimeoutSecondsPerPage` (120), `MaxPages` (300 scanned pages per document), `LowConfidenceThreshold` (60 %), `TableDetectionEnabled` (true), `TableCellGapRatio` (0.025), `MaxTableColumns` (8), `MaxTableRows` (100). Environment overrides use double underscores, e.g. `Ocr__ExecutablePath=/usr/local/bin/tesseract`.
+
+With `Ocr:Enabled=false` scanned files fail with a message that says how to enable it. Tables in text-layer PDFs are detected without OCR and are written as Markdown tables that the chunker keeps in one piece.
 
 ## 5. Embeddings (optional)
 
@@ -234,7 +256,7 @@ With `PRIVATERAG_TEST_CONNECTION`, the live search test uses that database (it t
 
 ## 10. Evaluation (optional)
 
-The evaluation harness (Phase 8, [ADR-0012](adr/0012-rag-evaluation-harness.md)) measures retrieval, answers, refusals and follow-up rewriting over a synthetic corpus with the local models. It needs `bge-m3` (section 5), `qwen2.5:7b-instruct` for answers and the judge (section 7), and a separate, disposable database. Create it once; the user in `docker-compose.yml` is a superuser, which the runner needs to create the `vector` extension:
+The evaluation harness (Phase 8, [ADR-0012](adr/0012-rag-evaluation-harness.md)) measures retrieval, answers, refusals and follow-up rewriting over a synthetic corpus with the local models. It needs `bge-m3` (section 5), `qwen2.5:7b-instruct` for answers and the judge (section 7), Tesseract for the scanned evaluation documents (section 4a, also for `--validate-only`) and a separate, disposable database. Create it once; the user in `docker-compose.yml` is a superuser, which the runner needs to create the `vector` extension:
 
 ```bash
 docker compose exec db psql -U appuser -d private_rag -c "CREATE DATABASE private_rag_eval OWNER appuser"
@@ -252,7 +274,7 @@ The first command checks the golden set against the documents (no database or mo
 
 ## 11. Continuous integration
 
-`.github/workflows/ci.yml` runs the `backend`, `frontend` and `evaluation` jobs on every push and pull request to `main`. All three are required status checks for merging into `main`. The `evaluation` job pulls `bge-m3` into an `ollama/ollama` service container and runs the retrieval evaluation against `samples/eval/baseline-retrieval.json`; a change that lowers Recall or MRR beyond the tolerance fails the pull request.
+`.github/workflows/ci.yml` runs the `backend`, `frontend` and `evaluation` jobs on every push and pull request to `main`. All three are required status checks for merging into `main`. The `evaluation` job installs `tesseract-ocr`, pulls `bge-m3` into an `ollama/ollama` service container and runs the retrieval evaluation against `samples/eval/baseline-retrieval.json` (the `backend` job installs Tesseract for the OCR integration tests); a change that lowers Recall or MRR beyond the tolerance fails the pull request.
 
 ## 12. Troubleshooting
 
@@ -265,6 +287,10 @@ The first command checks the golden set against the documents (no database or mo
 | Document stuck in `Uploaded` | The worker logs show the error; documents left transient are resumed on the next API start |
 | `Quarantined` document | Encrypted PDF; decrypt it and upload again |
 | CORS error in the browser | Frontend origin missing from `Cors:AllowedOrigins` |
+| `Failed`: "OCR is not available: install Tesseract..." | Tesseract is not on `PATH`; install it (section 4a) or set `Ocr:ExecutablePath`, then reindex the document |
+| `Failed`: "OCR did not finish in time" | A page took longer than `Ocr:TimeoutSecondsPerPage`; raise it or upload a smaller file, then reindex |
+| Document shows a low-confidence OCR warning | The scan was poorly recognised (blurred, skewed, low resolution); answers from those pages may be wrong, so check the original. A cleaner scan (200–300 dpi) usually fixes it |
+| Evaluation: golden-set evidence "not found" in `scanned-*` documents | Tesseract is missing, so the OCR'd evaluation documents extract empty (section 4a) |
 | `ollama` connection refused / "pull the model" | Ollama is not running (`ollama serve`) or `bge-m3` is missing (`ollama pull bge-m3`) |
 | Embedding request times out on first use | The model is still loading; raise `Embedding:TimeoutSeconds` or warm it up with `ollama run bge-m3 --keepalive 10m "ping"` |
 | Evaluation runner: `permission denied to create extension "vector"` | The evaluation database user cannot create extensions; use the `docker-compose.yml` user or `ALTER USER appuser CREATEDB SUPERUSER;` |

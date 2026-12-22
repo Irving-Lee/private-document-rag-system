@@ -39,7 +39,7 @@ backend/
   src/PrivateRag.Domain          Document aggregate, pages, chunks, lifecycle rules
   src/PrivateRag.Infrastructure  EF Core, file storage, PDF/text extraction, queue, processor,
                                  embedding adapters (Ollama, Gemini), chat model (Ollama), conversation store
-  tests/PrivateRag.Application.Tests      structure parser, chunker, context header, page map, validator, embedding options, RRF, snippet, search validation, lifecycle, chat and conversations (237)
+  tests/PrivateRag.Application.Tests      structure parser, chunker, context header, page map, validator, embedding options, RRF, snippet, search validation, lifecycle, chat, conversations and the fallback (259)
   tests/PrivateRag.Api.Tests              health endpoints, configuration binding, search, ask and conversation endpoints (31)
   tests/PrivateRag.Infrastructure.Tests   adapters, health checks, batching, retries, embedding pipeline, query embedder, chat model, registration (49)
   tests/PrivateRag.TestSupport            fakes shared by the test projects (FakeEmbeddingModel, FakeChatModel, FakeSearchService, fakes for chat and conversations)

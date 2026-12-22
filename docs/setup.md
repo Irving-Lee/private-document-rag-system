@@ -46,6 +46,8 @@ cd backend/src/PrivateRag.Api
 dotnet ef database update --project ../PrivateRag.Infrastructure --startup-project .
 ```
 
+Run this after every update: Phase 7 added the `AddConversations` migration (`conversations`, `conversation_messages`); without it the Chat endpoints fail with `relation "conversations" does not exist`.
+
 `dotnet ef` uses a design-time factory in `PrivateRag.Infrastructure` that resolves the connection string from `ConnectionStrings__DefaultConnection` first, then from the user secret set in section 2, then defaults to `localhost:5433`. The `AddPgvectorEmbeddings` migration creates the `vector` extension. Inside the Docker image the app user is a superuser, so this works out of the box. On any other PostgreSQL the user running the migration must be allowed to create extensions, or the extension must be created once by a superuser:
 
 ```sql
@@ -169,9 +171,9 @@ npm run lint
 npm run build
 ```
 
-## 7. Answers (Ask)
+## 7. Answers (Chat)
 
-Answers use a second local model, separate from the embedding model (default `qwen2.5:7b-instruct`, [ADR-0010](adr/0010-answers-with-verified-citations.md)). Answer generation is off by default.
+Chat answers use a second local model, separate from the embedding model (default `qwen2.5:7b-instruct`, [ADR-0010](adr/0010-answers-with-verified-citations.md), [ADR-0011](adr/0011-follow-up-conversations.md)). Answer generation is off by default. Follow-up questions are rewritten into standalone search questions with the same model; if that fails the turn still works (the new question is searched together with the previous one). Conversations are stored only in your local PostgreSQL database (Phase 7, [docs/phase-7.md](phase-7.md)).
 
 1. Pull the model (about 4.7 GB):
 
@@ -190,7 +192,7 @@ Answers use a second local model, separate from the embedding model (default `qw
 
 Hardware: 7B needs about 5–6 GB of RAM/VRAM when loaded. With a GPU Ollama uses it automatically (answers in a few seconds); on CPU the first answer also waits for the model to load (up to a minute). A smaller model (`Chat:Model=qwen2.5:3b-instruct`, `ollama pull qwen2.5:3b-instruct`) is faster but less precise. When Ollama is stopped or the model is missing, `/api/ask` returns `503` with a clear message; search keeps working.
 
-The live answer test is part of `PRIVATERAG_OLLAMA_TEST=1` (below) and needs this model pulled.
+The live answer and conversation tests are part of `PRIVATERAG_OLLAMA_TEST=1` (below) and need this model pulled.
 
 ## 8. Run the frontend
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import AskSection from "@/components/AskSection";
+import ChatSection from "@/components/ChatSection";
 import DocumentsSection from "@/components/DocumentsSection";
 import SearchSection from "@/components/SearchSection";
 import {
@@ -146,7 +146,7 @@ export default function HomePage() {
         Refresh status
       </button>
 
-      <AskSection />
+      <ChatSection />
 
       <SearchSection />
 
@@ -156,10 +156,10 @@ export default function HomePage() {
         <p className="muted">
           Vault ingests .txt, .md and text-based .pdf files, extracts text per
           page, chunks documents and (when enabled) embeds every chunk with a
-          local model into pgvector. Search combines meaning and exact words;
-          Ask answers from those passages with a local model and cites them.
-          OCR, conversation history and authentication are planned for later
-          phases.
+          local model into pgvector. Search combines meaning and exact words; Chat answers from those
+          passages with a local model, follows up on earlier turns and cites
+          them, and conversations are stored only in your local database.
+          OCR and authentication are planned for later phases.
         </p>
       </footer>
     </main>

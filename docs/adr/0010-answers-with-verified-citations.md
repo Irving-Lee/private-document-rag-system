@@ -36,7 +36,7 @@ If search returns no chunk that fits the budget, the answer is the not-found sen
 
 Prompts and answers are not logged: the API logs counts, mode, duration and model name only. The model runs locally on loopback Ollama; error messages never include prompt text. Ollama uses `keep_alive` (default `10m`) so the model stays loaded between questions.
 
-### D7 – No conversation history in v1
+### D7 – No conversation history in v1 (superseded by [ADR-0011](0011-follow-up-conversations.md), Phase 7)
 
 Each question is independent. Multi-turn chat (history, follow-up questions) needs a session store and a different UI; it is planned as a later phase. The frontend keeps the question text so the user can rephrase.
 

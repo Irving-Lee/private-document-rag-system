@@ -21,9 +21,9 @@ flowchart LR
 | Project | Depends on | Contains |
 |---|---|---|
 | `PrivateRag.Domain` | – | `Document` aggregate, `DocumentPage`, `DocumentChunk`, `DocumentStatus`, `DocumentType`, `ExtractionMethod` |
-| `PrivateRag.Application` | Domain | `IDocumentService`, `IIngestionQueue`, `IDocumentProcessor`, `ITextExtractor`, `IFileStorage`, `IDocumentChunkQueryService`, DTOs, `DocumentValidator`, `StructureParser`, `TextChunker`, `PageMap`, `ChunkingOptions`, `ContextHeaderBuilder`, `EmbeddedText`, `IEmbeddingModel`, `EmbeddingOptions`, `EmbeddingProviderException`, `IChunkEmbeddingStore`, `IEmbeddingModelRegistry`, `IEmbeddingStatusService`, `IEmbeddingReembedService`, `IQueryEmbedder`, `ISearchCandidateSource`, `SearchService`, `ReciprocalRankFusion`, `SnippetBuilder`, `SearchOptions`, `DocumentStorageOptions`, typed exceptions |
-| `PrivateRag.Infrastructure` | Application | `AppDbContext` + configurations, `DocumentService`, `DocumentProcessor`, `ChannelIngestionQueue`, `DocumentTextExtractor`, `LocalFileStorage`, `HttpEmbeddingModel` base with `OllamaEmbeddingModel` and `GeminiEmbeddingModel`, `ChunkEmbeddingPipeline`, `EmbeddingModelRegistry`, `EmbeddingStatusService`, `EmbeddingReembedService`, `ChunkEmbeddingStore`, `QueryEmbedder`, `PostgresSearchCandidateSource`, `AddSearch`, DI extensions |
-| `PrivateRag.Api` | all | `DocumentsController`, `DocumentChunksController`, `SearchController`, `HealthController`, `SystemController`, `AdminEmbeddingsController`, `GlobalExceptionHandler`, `IngestionWorker`, `DatabaseHealthCheck` |
+| `PrivateRag.Application` | Domain | `IDocumentService`, `IIngestionQueue`, `IDocumentProcessor`, `ITextExtractor`, `IFileStorage`, `IDocumentChunkQueryService`, DTOs, `DocumentValidator`, `StructureParser`, `TextChunker`, `PageMap`, `ChunkingOptions`, `ContextHeaderBuilder`, `EmbeddedText`, `IEmbeddingModel`, `EmbeddingOptions`, `EmbeddingProviderException`, `IChunkEmbeddingStore`, `IEmbeddingModelRegistry`, `IEmbeddingStatusService`, `IEmbeddingReembedService`, `IQueryEmbedder`, `ISearchCandidateSource`, `SearchService`, `IChatModel`, `PromptBuilder`, `AnswerService`, `IQueryRewriter`, `QueryRewriter`, `IConversationStore`, `ConversationAnswerService`, `ChatOptions`, `ReciprocalRankFusion`, `SnippetBuilder`, `SearchOptions`, `DocumentStorageOptions`, typed exceptions |
+| `PrivateRag.Infrastructure` | Application | `AppDbContext` + configurations, `DocumentService`, `DocumentProcessor`, `ChannelIngestionQueue`, `DocumentTextExtractor`, `LocalFileStorage`, `HttpEmbeddingModel` base with `OllamaEmbeddingModel` and `GeminiEmbeddingModel`, `ChunkEmbeddingPipeline`, `EmbeddingModelRegistry`, `EmbeddingStatusService`, `EmbeddingReembedService`, `ChunkEmbeddingStore`, `QueryEmbedder`, `PostgresSearchCandidateSource`, `OllamaChatModel`, `LlmQueryRewriter`, `NoOpQueryRewriter`, `PostgresConversationStore`, `AddSearch`, `AddChat`, DI extensions |
+| `PrivateRag.Api` | all | `DocumentsController`, `DocumentChunksController`, `SearchController`, `AnswerController`, `ConversationsController`, `HealthController`, `SystemController`, `AdminEmbeddingsController`, `GlobalExceptionHandler`, `IngestionWorker`, `DatabaseHealthCheck` |
 
 All projects share `Directory.Build.props` (net11.0, nullable enabled, warnings as errors) and `global.json` pins SDK 11.0.101.
 
@@ -131,6 +131,10 @@ Both lists and the final chunk lookup come from `ISearchCandidateSource` (`Postg
 
 Answers (Phase 6, [ADR-0010](adr/0010-answers-with-verified-citations.md)) reuse search: `AnswerService` (Application) validates the question and `top` (1..`Chat:ContextTop`), runs `SearchService`, lets `PromptBuilder` number the passages (character budget) and builds a system + user prompt, then streams the answer from `IChatModel` (`OllamaChatModel`, Infrastructure, `POST /api/chat` with newline-delimited JSON). `PromptBuilder.ProcessAnswer` keeps only `[n]` markers that point to an offered source, renumbers them and returns the cited sources. No matching passage means no model call and the "not found" sentence. `AnswerController` streams server-sent events (`delta`, `done`, `error`); `ChatUnavailableException` maps to `503`. Prompts and answers are never logged.
 
+## 8b. Follow-up conversations
+
+Phase 7 ([ADR-0011](adr/0011-follow-up-conversations.md)) stores conversations in PostgreSQL (`conversations`, `conversation_messages`; `PostgresConversationStore`, sources as JSON with the answer). `ConversationsController` exposes create/list/get/delete and `/ask`/`/stream`; `ConversationAnswerService` loads the conversation (404 missing, 409 at `Chat:MaxMessagesPerConversation`), builds the search query with `IQueryRewriter`: the first turn uses the question, later turns call `LlmQueryRewriter` (last 4 turns, temperature 0, own timeout) and validate the output (`QueryRewriter.Clean/Reject`: empty, too long, citations, not-found text, unchanged follow-up, dropped numbers), falling back to `follow-up + previous search query` on any failure. The answer prompt is system + the last 6 turns (`PromptBuilder.HistoryMessages`, markers stripped, 4 000 characters) + the numbered sources; citation verification is unchanged. The stream starts with `meta` (`searchQuery`, `rewritten`, `fallback`); the user and assistant messages are stored together when the answer completes. `SseWriter` frames events for both streaming controllers.
+
 ## 9. Database schema
 
 | Table | Key columns | Indexes |
@@ -141,8 +145,10 @@ Answers (Phase 6, [ADR-0010](adr/0010-answers-with-verified-citations.md)) reuse
 | `embedding_models` | `model_id` (PK), `provider`, `dimensions`, `normalization`, `created_at` | PK |
 | `document_chunks.search_vector` | generated `tsvector` of `section_path` + `text_content` (`english`), outside the EF model | GIN |
 | `chunk_embeddings` | `id`, `chunk_id`, `model_id`, `dimensions`, `embedding vector(1024)`, `embedded_at` | PK, unique `(chunk_id, model_id)`, FK cascade to chunks and models, HNSW `vector_cosine_ops` index (m = 16, ef_construction = 64) |
+| `conversations` | `id`, `title`, `created_at`, `updated_at` | PK, b-tree on `updated_at` |
+| `conversation_messages` | `id`, `conversation_id`, `position`, `role`, `content`, `search_query`, `found`, `model`, `took_ms`, `sources jsonb`, `created_at` | PK, unique `(conversation_id, position)`, FK cascade |
 
-Migrations are `InitialSchema`, `AddPgvectorEmbeddings` and `AddChunkFullTextSearch`. Deleting a document removes its pages, chunks and embeddings (cascade) and then the stored file.
+Migrations are `InitialSchema`, `AddPgvectorEmbeddings`, `AddChunkFullTextSearch` and `AddConversations`. Deleting a document removes its pages, chunks and embeddings (cascade) and then the stored file.
 
 pgvector: the `AddPgvectorEmbeddings` migration runs `CREATE EXTENSION IF NOT EXISTS vector` before creating the table. The API's data source registers pgvector's `vector` type (`Pgvector` package, `UseVector()`), which requires the extension to exist, so migrations run through a design-time `AppDbContext` factory on a plain connection. EF Core has no pgvector type mapping (`Pgvector.EntityFrameworkCore` targets EF Core 9), so `chunk_embeddings` is outside the EF model and accessed through `ChunkEmbeddingStore` with parameterised SQL. Embeddings are fixed at 1 024 dimensions because pgvector's HNSW index supports at most 2 000 for `vector`; Gemini requests that output size explicitly.
 
@@ -168,6 +174,12 @@ pgvector: the `AddPgvectorEmbeddings` migration runs `CREATE EXTENSION IF NOT EX
 | `POST` | `/api/ask` | `200` answer with verified `[n]` citations and cited sources (Phase 6) | `400` invalid question, top or filters; `503` model disabled or unreachable |
 | `POST` | `/api/ask/stream` | `200` SSE `delta`…`done` (or `error`) | `400`/`503` before the first event |
 | `GET` | `/api/system/llm-status` | `200` enabled, model, endpoint, reachable (Phase 6) | – |
+| `POST` | `/api/conversations` | `201` new conversation (Phase 7) | – |
+| `GET` | `/api/conversations` | `200` summaries, newest first | – |
+| `GET` | `/api/conversations/{id}` | `200` conversation with messages | `404` |
+| `DELETE` | `/api/conversations/{id}` | `204` | `404` |
+| `POST` | `/api/conversations/{id}/ask` | `200` `{ conversationId, title, notice, question, answer }`, follow-ups rewritten (Phase 7) | `400`, `404`, `409` full, `503` model down |
+| `POST` | `/api/conversations/{id}/stream` | `200` SSE `meta`, `delta`…, `done` (or `error`) | `400`/`404`/`409`/`503` before the first event |
 | `POST` | `/api/admin/embeddings/reindex` | `202` with queued count | `403` non-loopback, `409` embedding disabled |
 
 Errors use RFC 9457 ProblemDetails with `type`, `title`, `status`, `detail` and `traceId`. Typed exceptions (`DocumentValidationException`, `DocumentNotFoundException`, `DocumentConflictException`, queue-full) are mapped in `GlobalExceptionHandler`; unexpected exceptions return `500` without leaking details.
@@ -190,13 +202,14 @@ Errors use RFC 9457 ProblemDetails with `type`, `title`, `status`, `detail` and 
 | `Embedding:ApiKey` | user secrets / environment | none (required for Gemini) |
 | `Search:VectorCandidates`, `Search:KeywordCandidates`, `Search:RrfK`, `Search:KeywordLanguage` | `appsettings.json` | 50 / 50 / 60 / `english` |
 | `Search:DefaultTop`, `Search:MaxTop`, `Search:MaxQueryLength`, `Search:SnippetLength` | `appsettings.json` | 10 / 50 / 500 / 300 |
+| `Chat:*` (Phase 6: enabled, model, endpoint, timeout, retries, keep-alive, temperature, context top and characters; Phase 7: history messages and characters, rewrite on/off, rewrite timeout and history, messages per conversation) | `appsettings.json` | see [phase-7.md](phase-7.md#settings-chat-section-phase-7-additions) |
 | `NEXT_PUBLIC_API_BASE_URL` | frontend `.env.local` | `http://localhost:5000` |
 
 No secrets are stored in the repository. PostgreSQL credentials live in `.env` (git-ignored) for Docker Compose and in user secrets for the API; the Gemini key goes to user secrets too.
 
 ## 12. Frontend
 
-The UI (`frontend/src`) is a single dashboard page composed of `HealthSection`, `SearchSection` and `DocumentsSection`. `lib/apiClient.ts` wraps `fetch` with a base URL and a typed `ApiError` that parses ProblemDetails; `lib/api.ts`, `lib/documents.ts` and `lib/search.ts` expose health, embedding status, configuration, document and search calls. The page shows health, database and embedding cards (the latter with a live provider probe). `SearchSection` provides the query box, type/tag/date filters, result cards with document name, page range, section path, a snippet with highlighted terms and a vector/keyword/both badge, a full-chunk toggle, and a notice when results are keyword-only. `DocumentsSection` provides upload with metadata, a status table with badges ("Embedding 12/45" while vectors are written, vector count and model when ready), polling while documents are transient, page-based text preview, paged chunk inspection (section path, context header, embedded-with badge), reindex and delete, each with its own error message.
+The UI (`frontend/src`) is a single dashboard page composed of `ChatSection`, `SearchSection`, `DocumentsSection` and the health cards. `lib/apiClient.ts` wraps `fetch` with a base URL and a typed `ApiError` that parses ProblemDetails; `lib/api.ts`, `lib/documents.ts` and `lib/search.ts` expose health, embedding status, configuration, document and search calls. The page shows health, database and embedding cards (the latter with a live provider probe). `SearchSection` provides the query box, type/tag/date filters, result cards with document name, page range, section path, a snippet with highlighted terms and a vector/keyword/both badge, a full-chunk toggle, and a notice when results are keyword-only. `ChatSection` (Phase 7) keeps a conversation list (new, select, delete) next to the thread: streamed answers with citation chips that scroll to that answer's sources, "Searched for: …" when the query was rewritten or fell back, Stop, and reloads the thread from the server after a refresh. `lib/chat.ts` wraps the conversation endpoints and the SSE reader. `DocumentsSection` provides upload with metadata, a status table with badges ("Embedding 12/45" while vectors are written, vector count and model when ready), polling while documents are transient, page-based text preview, paged chunk inspection (section path, context header, embedded-with badge), reindex and delete, each with its own error message.
 
 ## 13. CI and quality gates
 
@@ -214,7 +227,7 @@ The UI (`frontend/src`) is a single dashboard page composed of `HealthSection`, 
 | Area | Current state | Next step |
 |---|---|---|
 | Search | Hybrid search API and UI done; RRF over 50 candidates per side, no reranker ([ADR-0009](adr/0009-hybrid-search.md)) | Cross-encoder reranking once an evaluation harness (M2) can measure quality |
-| Answers | Answers with verified citations, local qwen2.5:7b-instruct, SSE streaming, no history ([ADR-0010](adr/0010-answers-with-verified-citations.md)) | Conversation history (multi-turn), evaluation harness for answer quality, optional reranker |
+| Answers | Answers with verified citations, local qwen2.5:7b-instruct, SSE streaming ([ADR-0010](adr/0010-answers-with-verified-citations.md)); follow-up conversations with query rewriting and fallback ([ADR-0011](adr/0011-follow-up-conversations.md)) | Evaluation harness for answer and rewrite quality, optional reranker, conversation summaries for long chats |
 | Chunking | Structure-aware blocks with section paths; token counts estimated from characters | Exact token counts from the bge-m3 tokenizer; tune sizes once retrieval quality can be measured |
 | Encryption | Plaintext on disk and in the database | Envelope encryption for files ([ADR-0006](adr/0006-encryption-at-rest.md)) |
 | Auth | Single local user, no auth | Local accounts if the app is ever exposed beyond localhost |

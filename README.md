@@ -1,6 +1,6 @@
 # Private Document RAG System (Vault)
 
-A local-first system for ingesting private documents (leases, policies, contracts, tax letters) and answering questions over them with citations. The current release covers ingestion, page-aware text extraction, structure-aware chunking, inspection, the full embedding pipeline (bge-m3 via Ollama by default, Gemini opt-in) and hybrid search with filters. Answer generation is planned next.
+A local-first system for ingesting private documents (leases, policies, contracts, tax letters) and answering questions over them with citations. The current release covers ingestion, page-aware text extraction, structure-aware chunking, inspection, the full embedding pipeline (bge-m3 via Ollama by default, Gemini opt-in) hybrid search with filters and Chat: answers with verified citations from a local model, with saved follow-up conversations.
 
 ## Status
 
@@ -15,6 +15,7 @@ A local-first system for ingesting private documents (leases, policies, contract
 | 4 | Embeddings: pgvector storage, context headers, bge-m3/Gemini adapters, `Embedding` pipeline stage with vector reuse, bulk re-embed ([ADR-0008](docs/adr/0008-structure-aware-chunking-and-embeddings.md)) | Done |
 | 5 | Hybrid search: full-text index, vector + keyword candidates, Reciprocal Rank Fusion, filters, search UI, tests ([ADR-0009](docs/adr/0009-hybrid-search.md)) | Done |
 | 6 | Answers with citations: local Ollama model (qwen2.5:7b-instruct), verified `[n]` citations, SSE streaming, Ask UI ([ADR-0010](docs/adr/0010-answers-with-verified-citations.md)) | Done |
+| 7 | Follow-up conversations: PostgreSQL conversation store, query rewriting with fallback, history-aware prompt, Chat UI ([ADR-0011](docs/adr/0011-follow-up-conversations.md)) | Done |
 
 ## Stack
 
@@ -37,12 +38,12 @@ backend/
   src/PrivateRag.Application     use-case contracts, DTOs, validation, chunking, embeddings, typed errors
   src/PrivateRag.Domain          Document aggregate, pages, chunks, lifecycle rules
   src/PrivateRag.Infrastructure  EF Core, file storage, PDF/text extraction, queue, processor,
-                                 embedding adapters (Ollama, Gemini), ChunkEmbeddingStore
-  tests/PrivateRag.Application.Tests      structure parser, chunker, context header, page map, validator, embedding options, RRF, snippet, search validation, lifecycle (171)
-  tests/PrivateRag.Api.Tests              health endpoints, configuration binding, search endpoints (16)
-  tests/PrivateRag.Infrastructure.Tests   adapters, health checks, batching, retries, embedding pipeline, query embedder, registration (42)
-  tests/PrivateRag.TestSupport            fakes shared by the test projects (FakeEmbeddingModel)
-  tests/PrivateRag.IntegrationTests       end-to-end, pgvector storage, embedding pipeline and hybrid search against real PostgreSQL (26)
+                                 embedding adapters (Ollama, Gemini), chat model (Ollama), conversation store
+  tests/PrivateRag.Application.Tests      structure parser, chunker, context header, page map, validator, embedding options, RRF, snippet, search validation, lifecycle, chat and conversations (237)
+  tests/PrivateRag.Api.Tests              health endpoints, configuration binding, search, ask and conversation endpoints (31)
+  tests/PrivateRag.Infrastructure.Tests   adapters, health checks, batching, retries, embedding pipeline, query embedder, chat model, registration (49)
+  tests/PrivateRag.TestSupport            fakes shared by the test projects (FakeEmbeddingModel, FakeChatModel, FakeSearchService, fakes for chat and conversations)
+  tests/PrivateRag.IntegrationTests       end-to-end, pgvector storage, embedding pipeline, hybrid search and conversations against real PostgreSQL (35)
 frontend/                        Next.js UI (src/app, src/components, src/lib)
 docs/                            architecture, setup, phase notes, adr/
 .github/workflows/ci.yml         backend + frontend CI
@@ -91,6 +92,9 @@ Tests: `dotnet test backend/PrivateRag.slnx`. Integration tests start a disposab
 | `POST` | `/api/ask` | JSON `question`, `top`, `docTypes`, `tags`, `documentDateFrom`, `documentDateTo` → `{ answer, found, notice, searchMode, model, tookMs, sources }` with verified citations; `400` invalid input, `503` model disabled or down |
 | `POST` | `/api/ask/stream` | same input, `text/event-stream` events `delta`, `done`, `error` |
 | `GET` | `/api/system/llm-status` | answer model: enabled, model, endpoint, reachable |
+| `POST` | `/api/conversations` | `201` new conversation; `GET /api/conversations` lists them, `GET`/`DELETE /api/conversations/{id}` load (`404` if missing) or delete (`204`) |
+| `POST` | `/api/conversations/{id}/ask` | JSON `question` + filters → `{ conversationId, title, notice, question, answer }`; follow-ups are rewritten for search; `400`, `404`, `409` full, `503` model down |
+| `POST` | `/api/conversations/{id}/stream` | same input, `text/event-stream` events `meta` (`searchQuery`, `rewritten`, `fallback`), `delta`, `done`, `error` |
 | `GET` | `/api/system/embedding-status` | enabled, provider, model, dimensions, reachable (no secrets) |
 | `POST` | `/api/admin/embeddings/reindex` | `202` reindex all Ready/Failed documents (loopback only); `409` if embedding is disabled |
 | `GET` | `/health/live`, `/health/ready` | liveness (process up) and readiness (database reachable) |
@@ -113,6 +117,7 @@ Documents with an identical content hash are not stored twice; the upload return
 
 - [Architecture](docs/architecture.md)
 - [Local setup and troubleshooting](docs/setup.md)
-- Phase notes: [Phase 1](docs/phase-1.md), [Phase 2](docs/phase-2.md), [Phase 3](docs/phase-3.md), [Phase 3.1](docs/phase-3-1.md), [Phase 4](docs/phase-4.md), [Phase 5](docs/phase-5.md), [Phase 6](docs/phase-6.md)
+- Phase notes: [Phase 1](docs/phase-1.md), [Phase 2](docs/phase-2.md), [Phase 3](docs/phase-3.md), [Phase 3.1](docs/phase-3-1.md), [Phase 4](docs/phase-4.md), [Phase 5](docs/phase-5.md), [Phase 6](docs/phase-6.md), [Phase 7](docs/phase-7.md)
 - Answers with citations: [ADR-0010](docs/adr/0010-answers-with-verified-citations.md)
-- Architecture decision records: [modular monolith](docs/adr/0001-modular-monolith.md), [pgvector](docs/adr/0002-vector-store-pgvector.md), [local-first LLM](docs/adr/0003-local-first-llm.md), [React UI](docs/adr/0004-ui-react-nextjs.md), [fixed-window chunking (superseded)](docs/adr/0005-chunking-strategy.md), [encryption at rest](docs/adr/0006-encryption-at-rest.md), [PDF library](docs/adr/0007-pdf-library-pdfpig.md), [structure-aware chunking and embeddings](docs/adr/0008-structure-aware-chunking-and-embeddings.md), [hybrid search](docs/adr/0009-hybrid-search.md), [answers with citations](docs/adr/0010-answers-with-verified-citations.md)
+- Follow-up conversations: [ADR-0011](docs/adr/0011-follow-up-conversations.md)
+- Architecture decision records: [modular monolith](docs/adr/0001-modular-monolith.md), [pgvector](docs/adr/0002-vector-store-pgvector.md), [local-first LLM](docs/adr/0003-local-first-llm.md), [React UI](docs/adr/0004-ui-react-nextjs.md), [fixed-window chunking (superseded)](docs/adr/0005-chunking-strategy.md), [encryption at rest](docs/adr/0006-encryption-at-rest.md), [PDF library](docs/adr/0007-pdf-library-pdfpig.md), [structure-aware chunking and embeddings](docs/adr/0008-structure-aware-chunking-and-embeddings.md), [hybrid search](docs/adr/0009-hybrid-search.md), [answers with citations](docs/adr/0010-answers-with-verified-citations.md), [follow-up conversations](docs/adr/0011-follow-up-conversations.md)

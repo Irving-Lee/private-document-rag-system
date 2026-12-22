@@ -36,6 +36,8 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
             DocumentConflictException e => (StatusCodes.Status409Conflict, "Conflict", e.Message),
             SearchValidationException e => (StatusCodes.Status400BadRequest, "Validation failed", e.Message),
             ChatUnavailableException e => (StatusCodes.Status503ServiceUnavailable, "Answer model unavailable", e.Message),
+            ConversationNotFoundException e => (StatusCodes.Status404NotFound, "Conversation not found", e.Message),
+            ConversationFullException e => (StatusCodes.Status409Conflict, "Conversation is full", e.Message),
             BadHttpRequestException e => (e.StatusCode, "Bad request", "The request could not be read."),
             OperationCanceledException when httpContext.RequestAborted.IsCancellationRequested
                 => (StatusCodes.Status499ClientClosedRequest, "Request cancelled", "The client closed the connection."),

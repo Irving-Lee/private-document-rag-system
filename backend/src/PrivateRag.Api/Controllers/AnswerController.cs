@@ -1,7 +1,7 @@
 namespace PrivateRag.Api.Controllers;
 
-using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
+using PrivateRag.Api.Errors;
 using PrivateRag.Application.Chat;
 
 /// <summary>Answers with citations (Phase 6, ADR-0010).</summary>
@@ -9,8 +9,6 @@ using PrivateRag.Application.Chat;
 [Route("api/ask")]
 public sealed class AnswerController : ControllerBase
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-
     private readonly IAnswerService _answerService;
     private readonly ILogger<AnswerController> _logger;
 
@@ -48,40 +46,37 @@ public sealed class AnswerController : ControllerBase
             {
                 if (!started)
                 {
-                    Response.StatusCode = StatusCodes.Status200OK;
-                    Response.ContentType = "text/event-stream";
-                    Response.Headers.CacheControl = "no-cache";
-                    Response.Headers["X-Accel-Buffering"] = "no";
+                    SseWriter.Start(Response);
                     started = true;
                 }
 
                 switch (streamEvent)
                 {
                     case AnswerStreamEvent.Delta delta:
-                        await WriteEventAsync("delta", new { text = delta.Text }, cancellationToken);
+                        await SseWriter.WriteEventAsync(Response, "delta", new { text = delta.Text }, cancellationToken);
                         break;
                     case AnswerStreamEvent.Done done:
-                        await WriteEventAsync("done", done.Response, cancellationToken);
+                        await SseWriter.WriteEventAsync(Response, "done", done.Response, cancellationToken);
                         Log(done.Response, request);
                         break;
                     case AnswerStreamEvent.Error error:
-                        await WriteEventAsync("error", new { detail = error.Message }, cancellationToken);
+                        await SseWriter.WriteEventAsync(Response, "error", new { detail = error.Message }, cancellationToken);
                         break;
                 }
             }
         }
         catch (ChatUnavailableException exception) when (!started)
         {
-            await WriteProblemAsync(StatusCodes.Status503ServiceUnavailable, "Answer model unavailable", exception.Message);
+            await SseWriter.WriteProblemAsync(Response, StatusCodes.Status503ServiceUnavailable, "Answer model unavailable", exception.Message);
         }
         catch (Application.Search.SearchValidationException exception) when (!started)
         {
-            await WriteProblemAsync(StatusCodes.Status400BadRequest, "Validation failed", exception.Message);
+            await SseWriter.WriteProblemAsync(Response, StatusCodes.Status400BadRequest, "Validation failed", exception.Message);
         }
         catch (ChatUnavailableException exception)
         {
             _logger.LogWarning("Answer stream failed: {Message}", exception.Message);
-            await WriteEventAsync("error", new { detail = exception.Message }, cancellationToken);
+            await SseWriter.WriteEventAsync(Response, "error", new { detail = exception.Message }, cancellationToken);
         }
     }
 
@@ -90,19 +85,4 @@ public sealed class AnswerController : ControllerBase
         _logger.LogInformation(
             "Answer ({SearchMode}): found={Found}, {SourceCount} source(s) in {TookMs} ms, model {Model}, top {Top}",
             response.SearchMode, response.Found, response.Sources.Count, response.TookMs, response.Model, request?.Top ?? 0);
-
-    private async Task WriteEventAsync(string name, object payload, CancellationToken cancellationToken)
-    {
-        var json = JsonSerializer.Serialize(payload, Json);
-        await Response.WriteAsync($"event: {name}\ndata: {json}\n\n", cancellationToken);
-        await Response.Body.FlushAsync(cancellationToken);
-    }
-
-    private async Task WriteProblemAsync(int status, string title, string detail)
-    {
-        Response.StatusCode = status;
-        Response.ContentType = "application/problem+json";
-        var json = JsonSerializer.Serialize(new { type = "about:blank", title, status, detail }, Json);
-        await Response.WriteAsync(json);
-    }
 }

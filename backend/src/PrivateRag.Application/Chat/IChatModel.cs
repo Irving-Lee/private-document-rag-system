@@ -23,8 +23,11 @@ public interface IChatModel
 {
     string ModelId { get; }
 
-    /// <summary>The whole answer at once. Throws <see cref="ChatUnavailableException"/> on failure.</summary>
-    Task<string> CompleteAsync(IReadOnlyList<ChatMessage> messages, CancellationToken cancellationToken = default);
+    /// <summary>
+    /// The whole answer at once. Throws <see cref="ChatUnavailableException"/> on failure.
+    /// <paramref name="temperature"/> overrides <c>Chat:Temperature</c> for one call (0 for query rewriting).
+    /// </summary>
+    Task<string> CompleteAsync(IReadOnlyList<ChatMessage> messages, CancellationToken cancellationToken = default, double? temperature = null);
 
     /// <summary>Answer pieces as they are generated; completes after the last piece.</summary>
     IAsyncEnumerable<string> StreamAsync(IReadOnlyList<ChatMessage> messages, CancellationToken cancellationToken = default);

@@ -17,7 +17,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261221122140_AddChunkFullTextSearch";
+    public override string LastMigrationId => "20261222094339_AddConversations";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -27,6 +27,93 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
             .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
         NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
+
+        modelBuilder.Entity("PrivateRag.Domain.Entities.Conversation", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid")
+                    .HasColumnName("id");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("Title")
+                    .IsRequired()
+                    .HasMaxLength(80)
+                    .HasColumnType("character varying(80)")
+                    .HasColumnName("title");
+
+                b.Property<DateTimeOffset>("UpdatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("updated_at");
+
+                b.HasKey("Id");
+
+                b.HasIndex("UpdatedAt");
+
+                b.ToTable("conversations");
+            });
+
+        modelBuilder.Entity("PrivateRag.Domain.Entities.ConversationMessage", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid")
+                    .HasColumnName("id");
+
+                b.Property<string>("Content")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("content");
+
+                b.Property<Guid>("ConversationId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("conversation_id");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<bool>("Found")
+                    .HasColumnType("boolean")
+                    .HasColumnName("found");
+
+                b.Property<string>("Model")
+                    .HasMaxLength(128)
+                    .HasColumnType("character varying(128)")
+                    .HasColumnName("model");
+
+                b.Property<int>("Position")
+                    .HasColumnType("integer")
+                    .HasColumnName("position");
+
+                b.Property<string>("Role")
+                    .IsRequired()
+                    .HasMaxLength(16)
+                    .HasColumnType("character varying(16)")
+                    .HasColumnName("role");
+
+                b.Property<string>("SearchQuery")
+                    .HasMaxLength(500)
+                    .HasColumnType("character varying(500)")
+                    .HasColumnName("search_query");
+
+                b.Property<string>("SourcesJson")
+                    .IsRequired()
+                    .HasColumnType("jsonb")
+                    .HasColumnName("sources");
+
+                b.Property<long?>("TookMs")
+                    .HasColumnType("bigint")
+                    .HasColumnName("took_ms");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ConversationId", "Position")
+                    .IsUnique();
+
+                b.ToTable("conversation_messages");
+            });
 
         modelBuilder.Entity("PrivateRag.Domain.Entities.Document", b =>
             {
@@ -280,6 +367,17 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("embedding_models");
             });
 
+        modelBuilder.Entity("PrivateRag.Domain.Entities.ConversationMessage", b =>
+            {
+                b.HasOne("PrivateRag.Domain.Entities.Conversation", "Conversation")
+                    .WithMany("Messages")
+                    .HasForeignKey("ConversationId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Conversation");
+            });
+
         modelBuilder.Entity("PrivateRag.Domain.Entities.DocumentChunk", b =>
             {
                 b.HasOne("PrivateRag.Domain.Entities.Document", "Document")
@@ -300,6 +398,11 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
 
                 b.Navigation("Document");
+            });
+
+        modelBuilder.Entity("PrivateRag.Domain.Entities.Conversation", b =>
+            {
+                b.Navigation("Messages");
             });
 
         modelBuilder.Entity("PrivateRag.Domain.Entities.Document", b =>

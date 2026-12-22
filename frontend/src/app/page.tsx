@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import DocumentsSection from "@/components/DocumentsSection";
+import SearchSection from "@/components/SearchSection";
 import {
   fetchDatabaseStatus,
   fetchEmbeddingStatus,
@@ -67,7 +68,7 @@ export default function HomePage() {
         <h1>Private Document RAG System</h1>
         <p className="lede">
           A private, self-hosted platform for document ingestion and retrieval.
-          Answers with citations are planned for later phases.
+          Search your own files by meaning and exact words.
         </p>
       </header>
 
@@ -144,14 +145,17 @@ export default function HomePage() {
         Refresh status
       </button>
 
+      <SearchSection />
+
       <DocumentsSection />
 
       <footer className="footer">
         <p className="muted">
           Vault ingests .txt, .md and text-based .pdf files, extracts text per
           page, chunks documents and (when enabled) embeds every chunk with a
-          local model into pgvector. Semantic search, OCR, chat and
-          authentication are planned for later phases.
+          local model into pgvector. Search combines meaning and exact words.
+          Answers with citations, OCR, chat and authentication are planned for
+          later phases.
         </p>
       </footer>
     </main>

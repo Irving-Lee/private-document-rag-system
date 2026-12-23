@@ -11,6 +11,7 @@ using PrivateRag.Application.Embeddings;
 using PrivateRag.Application.Configuration;
 using PrivateRag.Application.Ingestion;
 using PrivateRag.Application.Ocr;
+using PrivateRag.Application.Privacy;
 using PrivateRag.Domain.Entities;
 using PrivateRag.Infrastructure.Embeddings;
 using PrivateRag.Infrastructure.Persistence;
@@ -51,6 +52,7 @@ public sealed class DocumentProcessor : IDocumentProcessor
     private readonly ChunkingOptions _chunkingOptions;
     private readonly OcrOptions _ocrOptions;
     private readonly ChunkEmbeddingPipeline? _embeddingPipeline;
+    private readonly PrivacyOptions _privacyOptions;
     private readonly ILogger<DocumentProcessor> _logger;
 
     public DocumentProcessor(
@@ -60,6 +62,7 @@ public sealed class DocumentProcessor : IDocumentProcessor
         ITextChunker textChunker,
         IOptions<ChunkingOptions> chunkingOptions,
         IOptions<OcrOptions> ocrOptions,
+        IOptions<PrivacyOptions> privacyOptions,
         IServiceProvider serviceProvider,
         ILogger<DocumentProcessor> logger)
     {
@@ -71,6 +74,8 @@ public sealed class DocumentProcessor : IDocumentProcessor
         _chunkingOptions.Validate();
         _ocrOptions = ocrOptions.Value;
         _ocrOptions.Validate();
+        _privacyOptions = privacyOptions.Value;
+        _privacyOptions.Validate();
         // Registered only when Embedding:Enabled is true.
         _embeddingPipeline = serviceProvider.GetService<ChunkEmbeddingPipeline>();
         _logger = logger;
@@ -153,6 +158,20 @@ public sealed class DocumentProcessor : IDocumentProcessor
             }
 
             // Chunks need their ids in the database before vectors can reference them.
+            if (_embeddingPipeline.IsCloud && !PrivacyPolicy.MaySendToCloud(_privacyOptions.Mode, document.DocType, document.CloudAllowed))
+            {
+                // Privacy first (ADR-0015): no cloud vectors without consent; the document is keyword-searchable.
+                document.MarkReady(pages.Count, document.Chunks.Count, embeddingModelId: null, DateTimeOffset.UtcNow);
+                await _db.SaveChangesAsync(cancellationToken);
+
+                _logger.LogInformation(
+                    "Ingested document {DocumentId}: {PageCount} pages, {ChunkCount} chunks; cloud embedding skipped (privacy)",
+                    document.Id,
+                    document.PageCount,
+                    document.Chunks.Count);
+                return;
+            }
+
             await _db.SaveChangesAsync(cancellationToken);
 
             document.StartEmbedding(DateTimeOffset.UtcNow);

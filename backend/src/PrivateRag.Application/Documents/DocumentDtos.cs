@@ -20,7 +20,8 @@ public sealed record DocumentSummaryDto(
     int ChunkCount,
     int EmbeddedChunkCount,
     string? EmbeddingModel,
-    string? Warning);
+    string? Warning,
+    bool CloudAllowed);
 
 public sealed record UploadResultDto(DocumentSummaryDto Document, bool IsDuplicate);
 
@@ -66,4 +67,5 @@ public sealed record DocumentConfigurationDto(
 public sealed record UploadDocumentOptions(
     string? DocType,
     IReadOnlyList<string> Tags,
-    DateOnly? DocumentDate);
+    DateOnly? DocumentDate,
+    bool CloudAllowed = false);

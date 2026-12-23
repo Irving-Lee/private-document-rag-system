@@ -19,6 +19,8 @@ export type ConversationMessage = {
   tookMs: number | null;
   createdAt: string;
   sources: AnswerSource[];
+  /** Live answers only: the model ran on a loopback endpoint (ADR-0015). */
+  processedLocally?: boolean;
 };
 
 export type Conversation = {
@@ -35,6 +37,7 @@ export type ConversationAnswer = {
   notice: string | null;
   question: ConversationMessage;
   answer: ConversationMessage;
+  processedLocally: boolean;
 };
 
 export type ChatTurnRequest = {

@@ -25,7 +25,8 @@ public sealed class Document
         DocumentType docType,
         IEnumerable<string>? tags,
         DateOnly? documentDate,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        bool cloudAllowed = false)
     {
         if (id == Guid.Empty)
         {
@@ -48,6 +49,7 @@ public sealed class Document
             DocType = docType,
             Tags = tags is null ? [] : [.. tags],
             DocumentDate = documentDate,
+            CloudAllowed = cloudAllowed,
             Status = DocumentStatus.Uploaded,
             CreatedAtUtc = now,
             UpdatedAtUtc = now
@@ -75,6 +77,12 @@ public sealed class Document
     public List<string> Tags { get; private set; } = [];
 
     public DateOnly? DocumentDate { get; private set; }
+
+    /// <summary>
+    /// The user allowed this document's text to be sent to a cloud provider (ADR-0015). Default false:
+    /// local models only. Only matters when <c>Privacy:Mode</c> is <c>AllowCloud</c>.
+    /// </summary>
+    public bool CloudAllowed { get; private set; }
 
     public int PageCount { get; private set; }
 

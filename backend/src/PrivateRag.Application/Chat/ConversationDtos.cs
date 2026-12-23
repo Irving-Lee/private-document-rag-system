@@ -33,7 +33,8 @@ public sealed record ConversationAnswerDto(
     string Title,
     string? Notice,
     ConversationMessageDto Question,
-    ConversationMessageDto Answer);
+    ConversationMessageDto Answer,
+    bool ProcessedLocally);
 
 /// <summary>Server-sent events of <c>POST /api/conversations/{id}/stream</c>.</summary>
 public abstract record ConversationStreamEvent

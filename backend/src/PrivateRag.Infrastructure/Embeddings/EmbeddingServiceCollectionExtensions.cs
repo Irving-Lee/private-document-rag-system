@@ -3,6 +3,7 @@ namespace PrivateRag.Infrastructure.Embeddings;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using PrivateRag.Application.Configuration;
 using PrivateRag.Application.Embeddings;
 
 public static class EmbeddingServiceCollectionExtensions
@@ -28,6 +29,7 @@ public static class EmbeddingServiceCollectionExtensions
             return services;
         }
 
+        var privacy = configuration.GetSection(PrivacyOptions.SectionName).Get<PrivacyOptions>() ?? new PrivacyOptions();
         var clientName = options.IsGemini ? GeminiEmbeddingModel.ProviderName : OllamaEmbeddingModel.ProviderName;
         services.AddHttpClient(clientName, client => client.Timeout = TimeSpan.FromSeconds(options.TimeoutSeconds));
 
@@ -35,7 +37,7 @@ public static class EmbeddingServiceCollectionExtensions
         {
             var httpClient = provider.GetRequiredService<IHttpClientFactory>().CreateClient(clientName);
             return options.IsGemini
-                ? new GeminiEmbeddingModel(options, httpClient)
+                ? new GeminiEmbeddingModel(options, httpClient, Options.Create(privacy))
                 : new OllamaEmbeddingModel(options, httpClient);
         });
 

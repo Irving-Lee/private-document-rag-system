@@ -4,6 +4,8 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using PrivateRag.Application.Embeddings;
+using Microsoft.Extensions.Options;
+using PrivateRag.Application.Configuration;
 
 /// <summary>
 /// Google Gemini <c>models/{model}:batchEmbedContents</c> (opt-in, ADR-0003). The API key is
@@ -17,13 +19,29 @@ public sealed class GeminiEmbeddingModel : HttpEmbeddingModel
     public const string ApiKeyHeader = "x-goog-api-key";
 
     public GeminiEmbeddingModel(EmbeddingOptions options, HttpClient httpClient)
-        : this(options, httpClient, delay: null)
+        : this(options, httpClient, delay: null, privacy: null)
     {
     }
 
     internal GeminiEmbeddingModel(EmbeddingOptions options, HttpClient httpClient, Func<TimeSpan, CancellationToken, Task>? delay)
+        : this(options, httpClient, delay, privacy: null)
+    {
+    }
+
+    /// <summary>With <paramref name="privacy"/> in LocalOnly mode the adapter refuses to be created (ADR-0015, defence in depth).</summary>
+    public GeminiEmbeddingModel(EmbeddingOptions options, HttpClient httpClient, IOptions<PrivacyOptions>? privacy)
+        : this(options, httpClient, delay: null, privacy)
+    {
+    }
+
+    private GeminiEmbeddingModel(EmbeddingOptions options, HttpClient httpClient, Func<TimeSpan, CancellationToken, Task>? delay, IOptions<PrivacyOptions>? privacy)
         : base(options, httpClient, ProviderName, "l2", delay)
     {
+        if (privacy?.Value.IsLocalOnly == true)
+        {
+            throw new InvalidOperationException(
+                "The Gemini embedding model is a cloud service and Privacy:Mode is LocalOnly. Set Privacy:Mode to AllowCloud first.");
+        }
     }
 
     private Uri EmbedUri => new($"{Options.ResolveEndpoint()}/v1beta/models/{Uri.EscapeDataString(ModelId)}:batchEmbedContents");

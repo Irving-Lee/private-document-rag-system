@@ -32,6 +32,8 @@ public sealed class DocumentConfiguration : IEntityTypeConfiguration<Document>
         builder.Property(document => document.ErrorMessage).HasColumnName("error_message").HasMaxLength(2000);
         builder.Property(document => document.QuarantineReason).HasColumnName("quarantine_reason").HasMaxLength(2000);
         builder.Property(document => document.Warning).HasColumnName("warning").HasMaxLength(Document.MaxWarningLength);
+
+        builder.Property(document => document.CloudAllowed).HasColumnName("cloud_allowed").IsRequired();
         builder.Property(document => document.CreatedAtUtc).HasColumnName("created_at_utc").IsRequired();
         builder.Property(document => document.UpdatedAtUtc).HasColumnName("updated_at_utc");
         builder.Property(document => document.ProcessedAtUtc).HasColumnName("processed_at_utc");

@@ -94,7 +94,8 @@ public sealed class DocumentService : IDocumentService
             docType,
             tags,
             options.DocumentDate,
-            DateTimeOffset.UtcNow);
+            DateTimeOffset.UtcNow,
+            options.CloudAllowed);
 
         _db.Documents.Add(document);
 
@@ -278,7 +279,8 @@ public sealed class DocumentService : IDocumentService
         document.ChunkCount,
         document.EmbeddedChunkCount,
         document.EmbeddingModelId,
-        document.Warning);
+        document.Warning,
+        document.CloudAllowed);
 
     private static string ResolveContentType(string extension) => extension switch
     {

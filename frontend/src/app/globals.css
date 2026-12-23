@@ -857,3 +857,18 @@ p.document-warning.compact {
     max-height: 16rem;
   }
 }
+
+.privacy-badge {
+  border: 1px solid var(--good, #2f7d32);
+  border-radius: 999px;
+  padding: 0 6px;
+  color: var(--good, #2f7d32);
+}
+
+.checkbox-field {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 12px;
+  cursor: pointer;
+}

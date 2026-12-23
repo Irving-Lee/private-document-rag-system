@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
+using PrivateRag.Application.Privacy;
 using PrivateRag.Application.Search;
 using PrivateRag.Domain.Entities;
 
@@ -206,7 +207,8 @@ public sealed class ConversationAnswerService : IConversationAnswerService
             turn.Conversation.Messages.Count == 0 ? TitleFor(turn.Question) : turn.Conversation.Title,
             found ? turn.Notice : AnswerService.NoResultsNotice,
             question.ToDto(questionId, []),
-            answer.ToDto(answerId, cited));
+            answer.ToDto(answerId, cited),
+            PrivacyPolicy.AnswersAreLocal(_options));
     }
 
     public static string TitleFor(string question) => new Conversation(Guid.NewGuid(), question, DateTimeOffset.UnixEpoch).Title;

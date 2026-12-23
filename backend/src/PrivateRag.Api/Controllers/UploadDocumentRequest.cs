@@ -18,4 +18,8 @@ public sealed class UploadDocumentRequest
     /// <summary>Optional document date in yyyy-MM-dd format.</summary>
     [FromForm(Name = "documentDate")]
     public string? DocumentDate { get; set; }
+
+    /// <summary>Allow this document's text to be sent to a cloud provider (only with Privacy:Mode AllowCloud). Default false.</summary>
+    [FromForm(Name = "cloudAllowed")]
+    public bool CloudAllowed { get; set; }
 }

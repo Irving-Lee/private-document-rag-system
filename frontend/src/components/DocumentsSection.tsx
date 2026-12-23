@@ -67,6 +67,7 @@ export default function DocumentsSection() {
   const [docType, setDocType] = useState<string>("Other");
   const [tags, setTags] = useState("");
   const [documentDate, setDocumentDate] = useState("");
+  const [cloudAllowed, setCloudAllowed] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadMessage, setUploadMessage] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -179,7 +180,7 @@ export default function DocumentsSection() {
     setUploadError(null);
 
     try {
-      const result = await uploadDocument(selectedFile, { docType, tags, documentDate });
+      const result = await uploadDocument(selectedFile, { docType, tags, documentDate, cloudAllowed });
 
       setUploadMessage(
         result.status === "Ready"
@@ -190,6 +191,7 @@ export default function DocumentsSection() {
       setSelectedFile(null);
       setTags("");
       setDocumentDate("");
+      setCloudAllowed(false);
       const input = document.getElementById("document-file-input") as HTMLInputElement | null;
       if (input) {
         input.value = "";
@@ -376,6 +378,21 @@ export default function DocumentsSection() {
           </label>
         </div>
 
+        <label className="checkbox-field">
+          <input
+            type="checkbox"
+            checked={cloudAllowed}
+            onChange={(event) => setCloudAllowed(event.target.checked)}
+            disabled={isUploading}
+          />
+          <span>
+            Allow this document to be sent to a cloud service
+            <span className="muted compact">
+              {" "}Only used in AllowCloud privacy mode; Medical and Tax documents always stay local.
+            </span>
+          </span>
+        </label>
+
         <button
           type="button"
           className="refresh"
@@ -455,6 +472,11 @@ export default function DocumentsSection() {
                         {document.status === "Embedding" && (
                           <p className="muted compact">
                             {document.embeddedChunkCount} of {document.chunkCount} chunks embedded
+                          </p>
+                        )}
+                        {document.status === "Ready" && document.chunkCount > 0 && document.embeddedChunkCount === 0 && (
+                          <p className="muted compact">
+                            No vectors (keyword-only search){document.cloudAllowed ? "" : " \u00b7 cloud not allowed"}
                           </p>
                         )}
                         {document.status === "Ready" && document.embeddingModel && (

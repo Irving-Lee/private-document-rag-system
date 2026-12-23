@@ -1,6 +1,6 @@
 # Private Document RAG System (Vault)
 
-A local-first system for ingesting private documents (leases, policies, contracts, tax letters) and answering questions over them with citations. The current release covers ingestion, page-aware text extraction, structure-aware chunking, inspection, the full embedding pipeline (bge-m3 via Ollama by default, Gemini opt-in) hybrid search with filters and Chat: answers with verified citations from a local model, with saved follow-up conversations. Privacy hardening: LocalOnly mode by default (cloud models need opt-in per document), AES-256-GCM encryption of stored files, an audit log of which chunks went to which model, and complete deletion.
+A local-first system for ingesting private documents (leases, policies, contracts, tax letters) and answering questions over them with citations. The current release covers ingestion, page-aware text extraction, structure-aware chunking, inspection, the full embedding pipeline (bge-m3 via Ollama by default, Gemini opt-in) hybrid search with filters and Chat: answers with verified citations from a local model, with saved follow-up conversations. Privacy hardening: LocalOnly mode by default (cloud models need opt-in per document), AES-256-GCM encryption of stored files, an audit log of which chunks went to which model, and complete deletion. Prompt-injection hardening: hidden Unicode characters are stripped at ingestion and source text is marked as untrusted data for the model.
 
 ## Status
 
@@ -20,6 +20,7 @@ A local-first system for ingesting private documents (leases, policies, contract
 | 9 | Real-world docs: local Tesseract for scanned PDFs and images, per-page confidence and a low-confidence warning, layout-based Markdown tables ([ADR-0013](docs/adr/0013-ocr-and-table-extraction.md)); Word `.docx` with headings, lists and tables ([ADR-0014](docs/adr/0014-docx-extraction.md)); 89-item golden set | Done |
 | 10a | Privacy hardening: LocalOnly mode (default), per-document cloud consent, restricted types stay local, privacy status ([ADR-0015](docs/adr/0015-privacy-modes-and-cloud-consent.md)) | Done |
 | 10b | Privacy hardening: AES-256-GCM encryption of stored files with key rotation, FR-8 query audit log, FR-7 complete deletion, storage check ([ADR-0006](docs/adr/0006-encryption-at-rest.md), [phase notes](docs/phase-10.md)) | Done |
+| 10c | Prompt-injection hardening: hidden Unicode characters stripped at ingestion with a warning, system-prompt rule that source text is untrusted data, sources wrapped in delimiters, 3 `injection` golden-set items (15 documents, 92 items) ([phase notes](docs/phase-10.md#prompt-injection-hardening-10c)) | Done |
 
 ## Stack
 
@@ -44,11 +45,11 @@ backend/
   src/PrivateRag.Domain          Document aggregate, pages, chunks, lifecycle rules
   src/PrivateRag.Infrastructure  EF Core, file storage, PDF/Word/text extraction, OCR, queue, processor,
                                  embedding adapters (Ollama, Gemini), chat model (Ollama), conversation store
-  tests/PrivateRag.Application.Tests      structure parser, chunker, context header, page map, validator, embedding options, RRF, snippet, search validation, lifecycle, chat, conversations, the fallback, OCR and table rules, privacy policy, deletion scrubbing, evaluation (351)
+  tests/PrivateRag.Application.Tests      structure parser, chunker, context header, page map, validator, embedding options, RRF, snippet, search validation, lifecycle, chat, conversations, the fallback, OCR and table rules, privacy policy, deletion scrubbing, hidden-text stripping, prompt delimiters, evaluation (363)
   tests/PrivateRag.Api.Tests              health endpoints, configuration binding, search, ask and conversation endpoints (31)
   tests/PrivateRag.Infrastructure.Tests   adapters, health checks, batching, retries, embedding pipeline, query embedder, chat model, hybrid and Word extraction, OCR engine, privacy guards, file encryption, registration (107)
   tests/PrivateRag.TestSupport            fakes shared by the test projects (FakeEmbeddingModel, FakeChatModel, FakeSearchService, fakes for chat and conversations)
-  tests/PrivateRag.IntegrationTests       end-to-end, pgvector storage, embedding pipeline, hybrid search, conversations, OCR, Word files, cloud consent, encryption, audit and deletion against real PostgreSQL (51)
+  tests/PrivateRag.IntegrationTests       end-to-end, pgvector storage, embedding pipeline, hybrid search, conversations, OCR, Word files, cloud consent, encryption, audit, deletion and prompt injection against real PostgreSQL (53)
   tests/PrivateRag.Evaluation             console runner for the golden set (not a test project)
 frontend/                        Next.js UI (src/app, src/components, src/lib)
 samples/eval/                    synthetic evaluation corpus, golden.json, baselines
@@ -89,7 +90,7 @@ Tests: `dotnet test backend/PrivateRag.slnx`. Retrieval quality: `dotnet run --p
 | Method | Route | Result |
 |---|---|---|
 | `POST` | `/api/documents` | multipart `file`, `docType`, `tags`, `documentDate`, `cloudAllowed` (consent for cloud embedding) → `202` accepted, `200` if the identical file already exists, `400` validation |
-| `GET` | `/api/documents` | list with status, type, tags, pages, chunk/embedded counts, embedding model, `cloudAllowed`, error message, `warning` (e.g. low OCR confidence) |
+| `GET` | `/api/documents` | list with status, type, tags, pages, chunk/embedded counts, embedding model, `cloudAllowed`, error message, `warning` (e.g. low OCR confidence, hidden characters removed) |
 | `GET` | `/api/documents/config` | allowed extensions, size and name limits, document types |
 | `GET` | `/api/documents/{id}` | one document (`404` if missing) |
 | `GET` | `/api/documents/{id}/content` | per-page extracted text, extraction method (`Text`/`Ocr`) and OCR confidence (null for text-layer pages and Word files) |
@@ -126,7 +127,7 @@ The Embedding step is skipped when Embedding:Enabled is false (Ready then means 
 and for cloud embedding without consent or for Medical/Tax documents (ADR-0015).
 ```
 
-Upload stores the file (encrypted when `Encryption:Enabled`) and a SHA-256 hash, then returns `202` immediately. A background worker (`IngestionWorker`, backed by an in-memory channel) extracts text page by page (pages without a text layer and image files go through local OCR, Word files are read with their headings, lists and tables), persists `document_pages`, chunks the combined text and marks the document `Ready`; poorly recognised OCR pages set a warning. Interrupted documents are resumed when the API starts. The frontend polls while any document is in a transient status.
+Upload stores the file (encrypted when `Encryption:Enabled`) and a SHA-256 hash, then returns `202` immediately. A background worker (`IngestionWorker`, backed by an in-memory channel) extracts text page by page (pages without a text layer and image files go through local OCR, Word files are read with their headings, lists and tables), persists `document_pages`, chunks the combined text and marks the document `Ready`; poorly recognised OCR pages and removed hidden Unicode characters (zero-width and bidi control characters) set a warning. Interrupted documents are resumed when the API starts. The frontend polls while any document is in a transient status.
 
 Documents with an identical content hash are not stored twice; the upload returns `200` with the existing document.
 

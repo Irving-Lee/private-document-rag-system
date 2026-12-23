@@ -326,6 +326,7 @@ public sealed class ConversationAnswerServiceTests
         Assert.False(result.Answer.Found);
         Assert.Empty(result.Answer.Sources);
         Assert.Equal(PromptBuilder.NotFoundAnswer, result.Answer.Content);
+        Assert.Equal(PrivateRag.Application.Privacy.PrivacyPolicy.RestrictedSourcesNotice, result.Notice);
         Assert.Equal(0, _model.CallCount);
         Assert.Equal(2, conversation.Messages.Count);
     }

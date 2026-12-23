@@ -174,6 +174,12 @@ public sealed class AnswerService : IAnswerService
         return allowed.Count == results.Count ? (results, searchNotice) : (allowed, PrivacyPolicy.RestrictedSourcesNotice);
     }
 
+    /// <summary>
+    /// "Not found" normally replaces the search notice, but the restricted-documents notice explains why.
+    /// </summary>
+    public static string? ResolveNotice(string? notice, bool found) =>
+        found || notice == PrivacyPolicy.RestrictedSourcesNotice ? notice : NoResultsNotice;
+
     /// <summary>FR-8: records which chunks went to which model. An audit failure is logged, never shown to the user.</summary>
     private async Task WriteAuditAsync(
         string question,
@@ -228,9 +234,7 @@ public sealed class AnswerService : IAnswerService
     {
         var (text, cited, found) = PromptBuilder.ProcessAnswer(answer, sources);
         stopwatch.Stop();
-        // "Not found" normally replaces the search notice, but the restricted-documents notice explains why.
-        var withheld = notice == PrivacyPolicy.RestrictedSourcesNotice;
-        return new AnswerResponseDto(text, found, found || withheld ? notice : NoResultsNotice, searchMode, modelId,
+        return new AnswerResponseDto(text, found, ResolveNotice(notice, found), searchMode, modelId,
             stopwatch.ElapsedMilliseconds, cited, processedLocally);
     }
 }

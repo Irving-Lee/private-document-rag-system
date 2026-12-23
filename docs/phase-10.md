@@ -19,7 +19,7 @@ M4 closes the gaps Vault section 8.1 lists for a personal document vault: docume
 | `backend/src/PrivateRag.Infrastructure/SystemStatus/EncryptionServices.cs`, `PrivacyStatusService.cs` | status, rotation and storage-check services |
 | `backend/src/PrivateRag.Api/Controllers/AdminMaintenanceController.cs`, `AuditController.cs` | rotation and orphan deletion (loopback only), audit API |
 | `backend/src/PrivateRag.Infrastructure/Migrations/*_AddDocumentCloudAllowed.cs`, `*_AddQueryAudit.cs` | `documents.cloud_allowed`, `query_audit`, `query_audit_documents` |
-| tests | Application 368, Infrastructure 107, API 31, Integration 54 (privacy, encryption, audit, deletion, prompt injection, temp-file permissions) |
+| tests | Application 368, Infrastructure 107, API 31, Integration 58 (privacy, encryption, audit, deletion, prompt injection, temp-file permissions, remote chat endpoint) |
 
 ### Prompt-injection hardening (10c)
 
@@ -39,7 +39,7 @@ M4 closes the gaps Vault section 8.1 lists for a personal document vault: docume
 | `backend/src/PrivateRag.Application/Chat/ConversationAnswerService.cs` | same filtering; the rewriter receives no history with a remote chat endpoint (it searches with the question as typed) |
 | `backend/src/PrivateRag.Infrastructure/Ingestion/DocumentProcessor.cs` | the decrypted temporary copy is created with mode 0600 on Unix, so other local users cannot read it in the shared temp directory |
 
-Tests: a remote endpoint drops Medical passages from the prompt (the captured prompt has only the lease source and the notice is set), a remote endpoint is not called when only Restricted documents match (single answer and stream), a local endpoint keeps them, the conversation path sends no rewrite history and no Restricted text, and an upload on Unix records the 0600 mode of the temp file seen by the extractor.
+Tests: a remote endpoint drops Medical passages from the prompt (the captured prompt has only the lease source and the notice is set), a remote endpoint is not called when only Restricted documents match (single answer and stream), a local endpoint keeps them, the conversation path sends no rewrite history and no Restricted text, and an upload on Unix records the 0600 mode of the temp file seen by the extractor. Through HTTP (`RemoteChatEndpointTests`), on hosts configured like a cloud setup (AllowCloud, remote chat endpoint, real search, fake cloud models): a lease and a tax letter both match "What is the monthly rent?" and only the lease is sent; a tax-only question does not call the model; a local chat endpoint still uses the tax letter; and in a conversation the follow-up searches with the question as typed, reaches the model only once and gets the restricted notice.
 
 What already limited the damage before this change: the model has no tools and no actions, only retrieved chunks reach it, `[n]` markers that do not point to a real source are removed and the kept ones renumbered, and answers render as plain text. The new pieces remove the main channels for a document to talk to the model as if it were the system: invisible characters that hide text from the reader, fake delimiters, and an explicit instruction-hierarchy rule.
 

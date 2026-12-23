@@ -50,7 +50,7 @@ backend/
   tests/PrivateRag.Api.Tests              health endpoints, configuration binding, search, ask and conversation endpoints (31)
   tests/PrivateRag.Infrastructure.Tests   adapters, health checks, batching, retries, embedding pipeline, query embedder, chat model, hybrid and Word extraction, OCR engine, privacy guards, file encryption, registration (107)
   tests/PrivateRag.TestSupport            fakes shared by the test projects (FakeEmbeddingModel, FakeChatModel, FakeSearchService, fakes for chat and conversations)
-  tests/PrivateRag.IntegrationTests       end-to-end, pgvector storage, embedding pipeline, hybrid search, conversations, OCR, Word files, cloud consent, encryption, audit, deletion, prompt injection and temp-file permissions against real PostgreSQL (54)
+  tests/PrivateRag.IntegrationTests       end-to-end, pgvector storage, embedding pipeline, hybrid search, conversations, OCR, Word files, cloud consent, encryption, audit, deletion, prompt injection, temp-file permissions and remote chat endpoint filtering against real PostgreSQL (58)
   tests/PrivateRag.Evaluation             console runner for the golden set (not a test project)
 frontend/                        Next.js UI (src/app, src/components, src/lib)
 samples/eval/                    synthetic evaluation corpus, golden.json, baselines

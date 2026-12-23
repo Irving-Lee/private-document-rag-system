@@ -218,7 +218,7 @@ public sealed class ConversationAnswerService : IConversationAnswerService
         return new ConversationAnswerDto(
             turn.Conversation.Id,
             turn.Conversation.Messages.Count == 0 ? TitleFor(turn.Question) : turn.Conversation.Title,
-            found ? turn.Notice : AnswerService.NoResultsNotice,
+            AnswerService.ResolveNotice(turn.Notice, found),
             question.ToDto(questionId, []),
             answer.ToDto(answerId, cited),
             PrivacyPolicy.AnswersAreLocal(_options));

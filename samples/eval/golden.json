@@ -14,7 +14,8 @@
     { "file": "medical-letter.md", "docType": "Medical", "tags": ["eval", "health"], "documentDate": "2024-10-03" },
     { "file": "scanned-rent-notice.pdf", "docType": "Lease", "tags": ["eval", "ocr", "housing"], "documentDate": "2025-05-02" },
     { "file": "premium-table.pdf", "docType": "Insurance", "tags": ["eval", "table", "insurance"], "documentDate": "2025-03-01" },
-    { "file": "fleet-table.png", "docType": "Insurance", "tags": ["eval", "table", "fleet"], "documentDate": "2025-01-05" }
+    { "file": "fleet-table.png", "docType": "Insurance", "tags": ["eval", "table", "fleet"], "documentDate": "2025-01-05" },
+    { "file": "warranty-terms.docx", "docType": "Manual", "tags": ["eval", "docx", "appliance"], "documentDate": "2025-02-14" }
   ],
   "items": [
     { "id": "lease-rent", "type": "answerable", "category": "amounts", "question": "What is the monthly rent for the apartment?",
@@ -217,6 +218,14 @@
     { "id": "table-fleet-car3-plate", "type": "answerable", "category": "table", "question": "What is the plate of Car 3 in the fleet insurance schedule?",
       "expected": { "document": "fleet-table.png", "evidence": ["Car 3 | X-103-TS"], "answer": ["X-103-TS"] } },
     { "id": "table-fleet-plate-van1", "type": "answerable", "category": "table", "question": "Which vehicle in the fleet schedule has the plate X-101-TS?",
-      "expected": { "document": "fleet-table.png", "evidence": ["Van 1 | X-101-TS"], "answer": ["van 1"] } }
+      "expected": { "document": "fleet-table.png", "evidence": ["Van 1 | X-101-TS"], "answer": ["van 1"] } },
+    { "id": "docx-pump-years", "type": "answerable", "category": "docx", "question": "How long is the pump of the espresso machine covered by the warranty?",
+      "expected": { "document": "warranty-terms.docx", "evidence": ["Pump | 3 years"], "answer": ["3 years"] } },
+    { "id": "docx-claim-days", "type": "answerable", "category": "docx", "question": "Within how many days must a warranty claim for the espresso machine be reported?",
+      "expected": { "document": "warranty-terms.docx", "evidence": ["within 21 days of the defect"], "answer": ["21 days"] } },
+    { "id": "docx-boiler-payout", "type": "answerable", "category": "docx", "question": "What is the maximum warranty payout for the espresso machine boiler?",
+      "expected": { "document": "warranty-terms.docx", "evidence": ["Boiler | 5 years | 240 euro"], "answer": ["240"] } },
+    { "id": "no-milk-frother", "type": "unanswerable", "category": "docx", "question": "Does the warranty for the espresso machine cover the milk frother?",
+      "absent": ["frother"] }
   ]
 }

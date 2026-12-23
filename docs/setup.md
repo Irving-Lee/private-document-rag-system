@@ -236,8 +236,8 @@ dotnet test backend/PrivateRag.slnx
 |---|---|---|
 | `PrivateRag.Application.Tests` | structure parser, chunker (overlap, surrogate pairs, whitespace), context header, page map, validator, embedding entities, embedding options | nothing |
 | `PrivateRag.Api.Tests` | `/health`, `/health/live`, configuration binding, `/api/search` validation, `/api/ask` (200/400/503, SSE framing) and `llm-status` with stubs | nothing |
-| `PrivateRag.Infrastructure.Tests` | adapters (request shape, batching, retries, error mapping, health checks, key never in URLs), embedding pipeline (reuse by text hash, batching, progress), Ollama chat adapter (request, NDJSON stream, pull message, retries), DI registration | nothing; the live bge-m3 test runs only with `PRIVATERAG_OLLAMA_TEST=1` and a running Ollama |
-| `PrivateRag.IntegrationTests` | upload → process → chunks, dedupe, reindex, validation, delete; pgvector schema and `ChunkEmbeddingStore`; embedding pipeline with a fake model (vectors stored, reuse on reindex, provider failure → `Failed`, bulk reindex, embedding disabled); hybrid search (keyword and vector hits, filters, keyword-only fallbacks, not-Ready excluded); opt-in live search test with real bge-m3; answers with citations over real hybrid search with a fake model, no-results skips the model, SSE end to end; opt-in live answer test with real qwen2.5 | Docker (Testcontainers `pgvector/pgvector:pg16`) |
+| `PrivateRag.Infrastructure.Tests` | adapters (request shape, batching, retries, error mapping, health checks, key never in URLs), embedding pipeline (reuse by text hash, batching, progress), Ollama chat adapter (request, NDJSON stream, pull message, retries), DI registration; hybrid extraction, table detection, Word (.docx) extraction (headings, lists, tables, broken and encrypted files), Tesseract engine with a fake process runner; the live OCR test runs only with `PRIVATERAG_OCR_TEST=1` and Tesseract installed | nothing; the live bge-m3 test runs only with `PRIVATERAG_OLLAMA_TEST=1` and a running Ollama |
+| `PrivateRag.IntegrationTests` | upload → process → chunks, dedupe, reindex, validation, delete; pgvector schema and `ChunkEmbeddingStore`; embedding pipeline with a fake model (vectors stored, reuse on reindex, provider failure → `Failed`, bulk reindex, embedding disabled); hybrid search (keyword and vector hits, filters, keyword-only fallbacks, not-Ready excluded); opt-in live search test with real bge-m3; answers with citations over real hybrid search with a fake model, no-results skips the model, SSE end to end; opt-in live answer test with real qwen2.5; OCR and table ingestion (scanned PDF, image, table PDF, low-confidence warning, OCR disabled) and Word files (headings, tables, broken file) | Docker (Testcontainers `pgvector/pgvector:pg16`) |
 
 If Docker cannot run containers (some CI sandboxes, WSL without nested Docker), point the integration tests at an existing database:
 
@@ -285,11 +285,13 @@ The first command checks the golden set against the documents (no database or mo
 | `type "vector" does not exist` | The pgvector extension is missing: run the migrations (section 3) on a database whose user may create extensions |
 | Upload returns `413`/connection reset | File larger than the configured limit (10 MB plus form overhead) |
 | Document stuck in `Uploaded` | The worker logs show the error; documents left transient are resumed on the next API start |
-| `Quarantined` document | Encrypted PDF; decrypt it and upload again |
+| `Quarantined` document | Encrypted PDF or Word file; remove the password and upload again |
 | CORS error in the browser | Frontend origin missing from `Cors:AllowedOrigins` |
 | `Failed`: "OCR is not available: install Tesseract..." | Tesseract is not on `PATH`; install it (section 4a) or set `Ocr:ExecutablePath`, then reindex the document |
 | `Failed`: "OCR did not finish in time" | A page took longer than `Ocr:TimeoutSecondsPerPage`; raise it or upload a smaller file, then reindex |
 | Document shows a low-confidence OCR warning | The scan was poorly recognised (blurred, skewed, low resolution); answers from those pages may be wrong, so check the original. A cleaner scan (200–300 dpi) usually fixes it |
+| `Failed`: "Old Word (.doc) documents are not supported" | The file is in the Word 97–2003 format; open it in Word or LibreOffice, save it as `.docx` and upload it again |
+| `Failed`: "it is damaged or not a real Word document (.docx)" | The file is truncated or renamed; save it again from Word and upload it |
 | Evaluation: golden-set evidence "not found" in `scanned-*` documents | Tesseract is missing, so the OCR'd evaluation documents extract empty (section 4a) |
 | `ollama` connection refused / "pull the model" | Ollama is not running (`ollama serve`) or `bge-m3` is missing (`ollama pull bge-m3`) |
 | Embedding request times out on first use | The model is still loading; raise `Embedding:TimeoutSeconds` or warm it up with `ollama run bge-m3 --keepalive 10m "ping"` |

@@ -1,19 +1,19 @@
 {
-  "CreatedAt": "2026-12-22",
+  "CreatedAt": "2026-12-23",
   "Mode": "retrieval-only",
   "EmbeddingModel": "bge-m3",
   "ChatModel": "qwen2.5:7b-instruct",
-  "Items": 85,
+  "Items": 89,
   "Tolerances": {
     "Retrieval": 0.05,
     "Answer": 0.03
   },
   "Metrics": {
-    "recallAt1": 0.8767123287671232,
-    "recallAt3": 0.9863013698630136,
+    "recallAt1": 0.881578947368421,
+    "recallAt3": 0.9868421052631579,
     "recallAt8": 1,
-    "mrr": 0.9326484018264841,
-    "searchP50Ms": 361,
-    "searchP95Ms": 530
+    "mrr": 0.9346491228070175,
+    "searchP50Ms": 385,
+    "searchP95Ms": 518
   }
 }

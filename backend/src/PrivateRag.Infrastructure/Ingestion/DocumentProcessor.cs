@@ -41,6 +41,9 @@ public sealed class DocumentProcessor : IDocumentProcessor
     internal const string EncryptedMessage =
         "The document is password-protected. Remove the password and upload it again.";
 
+    internal const string CorruptMessage =
+        "The file could not be read: it is damaged or not a real Word document (.docx). Save it again from Word and upload it again.";
+
     private readonly AppDbContext _db;
     private readonly IFileStorage _fileStorage;
     private readonly ITextExtractor _textExtractor;
@@ -205,6 +208,12 @@ public sealed class DocumentProcessor : IDocumentProcessor
         {
             _logger.LogWarning(exception, "Document {DocumentId} is password-protected", documentId);
             await FailAsync(document, quarantine: EncryptedMessage, cancellationToken);
+        }
+        catch (CorruptDocumentException exception)
+        {
+            // The file itself is the problem; it is kept so the user can replace it and reindex.
+            _logger.LogWarning(exception, "Document {DocumentId} could not be read", documentId);
+            await FailAsync(document, quarantine: null, CorruptMessage, cancellationToken);
         }
         catch (EmbeddingProviderException exception)
         {

@@ -17,7 +17,7 @@ A local-first system for ingesting private documents (leases, policies, contract
 | 6 | Answers with citations: local Ollama model (qwen2.5:7b-instruct), verified `[n]` citations, SSE streaming, Ask UI ([ADR-0010](docs/adr/0010-answers-with-verified-citations.md)) | Done |
 | 7 | Follow-up conversations: PostgreSQL conversation store, query rewriting with fallback, history-aware prompt, Chat UI ([ADR-0011](docs/adr/0011-follow-up-conversations.md)) | Done |
 | 8 | RAG evaluation harness: synthetic corpus, 73-item golden set, metrics and LLM judge, console runner, CI retrieval gate ([ADR-0012](docs/adr/0012-rag-evaluation-harness.md)) | Done |
-| 9 | OCR and tables: local Tesseract for scanned PDFs and images, per-page confidence and a low-confidence warning, layout-based Markdown tables, 85-item golden set ([ADR-0013](docs/adr/0013-ocr-and-table-extraction.md)) | Done |
+| 9 | Real-world docs: local Tesseract for scanned PDFs and images, per-page confidence and a low-confidence warning, layout-based Markdown tables ([ADR-0013](docs/adr/0013-ocr-and-table-extraction.md)); Word `.docx` with headings, lists and tables ([ADR-0014](docs/adr/0014-docx-extraction.md)); 89-item golden set | Done |
 
 ## Stack
 
@@ -27,6 +27,7 @@ A local-first system for ingesting private documents (leases, policies, contract
 | Backend | ASP.NET Core Web API on .NET 11, controller-based, ProblemDetails errors |
 | Database | PostgreSQL 16 with pgvector (`pgvector/pgvector:pg16`), EF Core 11, Npgsql |
 | PDF | Official `PdfPig` 0.1.16 |
+| Word | Official Open XML SDK `DocumentFormat.OpenXml` 3.5.1 (.docx) |
 | Embeddings | `bge-m3` (1024-d) via local Ollama by default; Gemini `gemini-embedding-001` opt-in, key in user secrets |
 | Storage | Local filesystem (`storage/documents`, git-ignored) |
 | Build settings | `Directory.Build.props` (nullable, warnings as errors), `global.json` (SDK 11.0.101) |
@@ -39,13 +40,13 @@ backend/
   src/PrivateRag.Api             HTTP API, exception mapping, health checks, ingestion worker
   src/PrivateRag.Application     use-case contracts, DTOs, validation, chunking, embeddings, typed errors
   src/PrivateRag.Domain          Document aggregate, pages, chunks, lifecycle rules
-  src/PrivateRag.Infrastructure  EF Core, file storage, PDF/text extraction, queue, processor,
+  src/PrivateRag.Infrastructure  EF Core, file storage, PDF/Word/text extraction, OCR, queue, processor,
                                  embedding adapters (Ollama, Gemini), chat model (Ollama), conversation store
-  tests/PrivateRag.Application.Tests      structure parser, chunker, context header, page map, validator, embedding options, RRF, snippet, search validation, lifecycle, chat, conversations, the fallback and evaluation (293)
+  tests/PrivateRag.Application.Tests      structure parser, chunker, context header, page map, validator, embedding options, RRF, snippet, search validation, lifecycle, chat, conversations, the fallback, OCR and table rules, evaluation (319)
   tests/PrivateRag.Api.Tests              health endpoints, configuration binding, search, ask and conversation endpoints (31)
-  tests/PrivateRag.Infrastructure.Tests   adapters, health checks, batching, retries, embedding pipeline, query embedder, chat model, registration (50)
+  tests/PrivateRag.Infrastructure.Tests   adapters, health checks, batching, retries, embedding pipeline, query embedder, chat model, hybrid and Word extraction, OCR engine, registration (83)
   tests/PrivateRag.TestSupport            fakes shared by the test projects (FakeEmbeddingModel, FakeChatModel, FakeSearchService, fakes for chat and conversations)
-  tests/PrivateRag.IntegrationTests       end-to-end, pgvector storage, embedding pipeline, hybrid search and conversations against real PostgreSQL (35)
+  tests/PrivateRag.IntegrationTests       end-to-end, pgvector storage, embedding pipeline, hybrid search, conversations, OCR and Word files against real PostgreSQL (44)
   tests/PrivateRag.Evaluation             console runner for the golden set (not a test project)
 frontend/                        Next.js UI (src/app, src/components, src/lib)
 samples/eval/                    synthetic evaluation corpus, golden.json, baselines
@@ -87,7 +88,7 @@ Tests: `dotnet test backend/PrivateRag.slnx`. Retrieval quality: `dotnet run --p
 | `GET` | `/api/documents` | list with status, type, tags, pages, chunk/embedded counts, embedding model, error message, `warning` (e.g. low OCR confidence) |
 | `GET` | `/api/documents/config` | allowed extensions, size and name limits, document types |
 | `GET` | `/api/documents/{id}` | one document (`404` if missing) |
-| `GET` | `/api/documents/{id}/content` | per-page extracted text, extraction method (`Text`/`Ocr`) and OCR confidence |
+| `GET` | `/api/documents/{id}/content` | per-page extracted text, extraction method (`Text`/`Ocr`) and OCR confidence (null for text-layer pages and Word files) |
 | `GET` | `/api/documents/{id}/chunks?skip=&take=` | paged chunks with offsets, page range, section path, context header, embedded models |
 | `POST` | `/api/documents/{id}/reindex` | `202` re-queued; `409` while the document is being processed |
 | `DELETE` | `/api/documents/{id}` | `204`, removes rows and stored file |
@@ -114,7 +115,7 @@ Uploaded → Extracting → Chunking → Embedding → Ready
 The Embedding step is skipped when Embedding:Enabled is false; Ready then means "chunked".
 ```
 
-Upload stores the file and a SHA-256 hash, then returns `202` immediately. A background worker (`IngestionWorker`, backed by an in-memory channel) extracts text page by page (pages without a text layer and image files go through local OCR), persists `document_pages`, chunks the combined text and marks the document `Ready`; poorly recognised OCR pages set a warning. Interrupted documents are resumed when the API starts. The frontend polls while any document is in a transient status.
+Upload stores the file and a SHA-256 hash, then returns `202` immediately. A background worker (`IngestionWorker`, backed by an in-memory channel) extracts text page by page (pages without a text layer and image files go through local OCR, Word files are read with their headings, lists and tables), persists `document_pages`, chunks the combined text and marks the document `Ready`; poorly recognised OCR pages set a warning. Interrupted documents are resumed when the API starts. The frontend polls while any document is in a transient status.
 
 Documents with an identical content hash are not stored twice; the upload returns `200` with the existing document.
 
@@ -126,5 +127,6 @@ Documents with an identical content hash are not stored twice; the upload return
 - Answers with citations: [ADR-0010](docs/adr/0010-answers-with-verified-citations.md)
 - Follow-up conversations: [ADR-0011](docs/adr/0011-follow-up-conversations.md)
 - OCR and tables: [ADR-0013](docs/adr/0013-ocr-and-table-extraction.md)
+- Word files: [ADR-0014](docs/adr/0014-docx-extraction.md)
 - Evaluation harness: [ADR-0012](docs/adr/0012-rag-evaluation-harness.md)
-- Architecture decision records: [modular monolith](docs/adr/0001-modular-monolith.md), [pgvector](docs/adr/0002-vector-store-pgvector.md), [local-first LLM](docs/adr/0003-local-first-llm.md), [React UI](docs/adr/0004-ui-react-nextjs.md), [fixed-window chunking (superseded)](docs/adr/0005-chunking-strategy.md), [encryption at rest](docs/adr/0006-encryption-at-rest.md), [PDF library](docs/adr/0007-pdf-library-pdfpig.md), [structure-aware chunking and embeddings](docs/adr/0008-structure-aware-chunking-and-embeddings.md), [hybrid search](docs/adr/0009-hybrid-search.md), [answers with citations](docs/adr/0010-answers-with-verified-citations.md), [follow-up conversations](docs/adr/0011-follow-up-conversations.md), [evaluation harness](docs/adr/0012-rag-evaluation-harness.md)
+- Architecture decision records: [modular monolith](docs/adr/0001-modular-monolith.md), [pgvector](docs/adr/0002-vector-store-pgvector.md), [local-first LLM](docs/adr/0003-local-first-llm.md), [React UI](docs/adr/0004-ui-react-nextjs.md), [fixed-window chunking (superseded)](docs/adr/0005-chunking-strategy.md), [encryption at rest](docs/adr/0006-encryption-at-rest.md), [PDF library](docs/adr/0007-pdf-library-pdfpig.md), [structure-aware chunking and embeddings](docs/adr/0008-structure-aware-chunking-and-embeddings.md), [hybrid search](docs/adr/0009-hybrid-search.md), [answers with citations](docs/adr/0010-answers-with-verified-citations.md), [follow-up conversations](docs/adr/0011-follow-up-conversations.md), [evaluation harness](docs/adr/0012-rag-evaluation-harness.md), [OCR and tables](docs/adr/0013-ocr-and-table-extraction.md), [Word files](docs/adr/0014-docx-extraction.md)

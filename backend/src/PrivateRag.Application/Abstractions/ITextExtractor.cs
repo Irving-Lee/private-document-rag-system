@@ -18,6 +18,15 @@ public sealed class EncryptedDocumentException : Exception
     }
 }
 
+/// <summary>Raised when a file has the right extension but cannot be read as that format (damaged or renamed).</summary>
+public sealed class CorruptDocumentException : Exception
+{
+    public CorruptDocumentException(string message, Exception? innerException = null)
+        : base(message, innerException)
+    {
+    }
+}
+
 public interface ITextExtractor
 {
     Task<IReadOnlyList<ExtractedPage>> ExtractAsync(

@@ -3,6 +3,8 @@ namespace PrivateRag.Application.Chat;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text;
+using Microsoft.Extensions.Logging;
+using PrivateRag.Application.Abstractions;
 using PrivateRag.Application.Privacy;
 using PrivateRag.Application.Search;
 
@@ -31,8 +33,15 @@ public sealed class AnswerService : IAnswerService
     private readonly ISearchService _search;
     private readonly IChatModel? _model;
     private readonly ChatOptions _options;
+    private readonly IQueryAuditLog? _audit;
+    private readonly ILogger<AnswerService>? _logger;
 
-    public AnswerService(ISearchService search, IEnumerable<IChatModel> models, ChatOptions options)
+    public AnswerService(
+        ISearchService search,
+        IEnumerable<IChatModel> models,
+        ChatOptions options,
+        IQueryAuditLog? audit = null,
+        ILogger<AnswerService>? logger = null)
     {
         ArgumentNullException.ThrowIfNull(search);
         ArgumentNullException.ThrowIfNull(models);
@@ -40,6 +49,8 @@ public sealed class AnswerService : IAnswerService
         _search = search;
         _model = models.SingleOrDefault();
         _options = options;
+        _audit = audit;
+        _logger = logger;
     }
 
     public bool IsEnabled => _options.Enabled && _model is not null;
@@ -68,7 +79,9 @@ public sealed class AnswerService : IAnswerService
             throw new ChatUnavailableException("The answer model returned an unusable response.", exception);
         }
 
-        return Finish(answer, sources, searchMode, notice, model.ModelId, stopwatch, PrivacyPolicy.AnswersAreLocal(_options));
+        var response = Finish(answer, sources, searchMode, notice, model.ModelId, stopwatch, PrivacyPolicy.AnswersAreLocal(_options));
+        await WriteAuditAsync(request.Question!, searchRequest, sources, searchMode, model, response.Found, cancellationToken);
+        return response;
     }
 
     public async IAsyncEnumerable<AnswerStreamEvent> StreamAsync(
@@ -109,7 +122,9 @@ public sealed class AnswerService : IAnswerService
             }
         }
 
-        yield return new AnswerStreamEvent.Done(Finish(answer.ToString(), sources, searchMode, notice, model.ModelId, stopwatch, PrivacyPolicy.AnswersAreLocal(_options)));
+        var response = Finish(answer.ToString(), sources, searchMode, notice, model.ModelId, stopwatch, PrivacyPolicy.AnswersAreLocal(_options));
+        await WriteAuditAsync(request.Question!, searchRequest, sources, searchMode, model, response.Found, cancellationToken);
+        yield return new AnswerStreamEvent.Done(response);
     }
 
     /// <summary>Shared by the stateless and the conversation service: question and top limits.</summary>
@@ -141,6 +156,33 @@ public sealed class AnswerService : IAnswerService
         var search = await _search.SearchAsync(searchRequest, cancellationToken);
         var sources = PromptBuilder.SelectContext(search.Results, _options.MaxContextCharacters);
         return (searchRequest, sources, search.Mode, sources.Count == 0 ? NoResultsNotice : search.Notice);
+    }
+
+    /// <summary>FR-8: records which chunks went to which model. An audit failure is logged, never shown to the user.</summary>
+    private async Task WriteAuditAsync(
+        string question,
+        SearchRequest searchRequest,
+        IReadOnlyList<PromptSource> sources,
+        string searchMode,
+        IChatModel model,
+        bool found,
+        CancellationToken cancellationToken)
+    {
+        if (_audit is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await _audit.WriteAsync(
+                AuditEntryFactory.Create(null, question.Trim(), searchRequest, sources, searchMode, model, _options, found, DateTimeOffset.UtcNow),
+                cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            _logger?.LogWarning(exception, "Could not write the query audit record");
+        }
     }
 
     private IChatModel RequireModel()

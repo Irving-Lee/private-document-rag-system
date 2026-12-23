@@ -40,6 +40,35 @@ For CI or containers, set the environment variable instead:
 ConnectionStrings__DefaultConnection=Host=...;Port=5433;Database=private_rag;Username=appuser;Password=...
 ```
 
+## 2a. Encryption key (required since M4)
+
+Original files in `storage/documents` are encrypted with AES-256-GCM. With `Encryption:Enabled=true` (the default) the backend refuses to start without a master key. Create one:
+
+```bash
+openssl rand -base64 32                          # macOS, Linux, Git Bash
+[Convert]::ToBase64String((1..32 | % { Get-Random -Max 256 }))   # PowerShell
+```
+
+Store it outside the repository:
+
+```bash
+cd backend/src/PrivateRag.Api
+dotnet user-secrets set "Encryption:MasterKey" "<the value>"
+```
+
+or set `Encryption__MasterKey=<value>` for containers and CI.
+
+**Keep a copy of the key somewhere safe (a password manager).** Without it the stored files cannot be decrypted, and Vault cannot re-read a document (its text in PostgreSQL stays searchable until you reindex or delete it). If the key is lost, delete and re-upload the documents. Backups: PostgreSQL dumps contain extracted text and chunks in plaintext; keep them on an encrypted disk or in an encrypted archive, and keep the key in the same or a better-protected place than the backups.
+
+### Key rotation
+
+1. Generate a new key.
+2. Set `Encryption:MasterKey` to the new key and `Encryption:PreviousMasterKey` to the old one; restart the backend.
+3. Run `POST http://localhost:5000/api/admin/encryption/rotate` (loopback only). It re-encrypts every stored file with the new key and reports `rotated`, `alreadyCurrent` and `failed`.
+4. Remove `Encryption:PreviousMasterKey` and restart. `GET /api/system/encryption-status` should show 0 files with the previous key.
+
+Files written before encryption was enabled (plaintext) are still readable; a reindex of the document encrypts them in place, or step 3 does it for all files.
+
 ## 3. Database migrations
 
 ```bash
@@ -47,7 +76,7 @@ cd backend/src/PrivateRag.Api
 dotnet ef database update --project ../PrivateRag.Infrastructure --startup-project .
 ```
 
-Run this after every update: Phase 7 added the `AddConversations` migration (`conversations`, `conversation_messages`); without it the Chat endpoints fail with `relation "conversations" does not exist`.
+Run this after every update: M4 added `AddDocumentCloudAllowed` (`documents.cloud_allowed`), `AddQueryAudit` (`query_audit`, `query_audit_documents`) and, in Phase 7, `AddConversations` (`conversations`, `conversation_messages`); without them the related endpoints fail with `relation ... does not exist` or `column ... does not exist`.
 
 `dotnet ef` uses a design-time factory in `PrivateRag.Infrastructure` that resolves the connection string from `ConnectionStrings__DefaultConnection` first, then from the user secret set in section 2, then defaults to `localhost:5433`. The `AddPgvectorEmbeddings` migration creates the `vector` extension. Inside the Docker image the app user is a superuser, so this works out of the box. On any other PostgreSQL the user running the migration must be allowed to create extensions, or the extension must be created once by a superuser:
 

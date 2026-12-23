@@ -10,8 +10,10 @@ using PrivateRag.Application.Chunks;
 using PrivateRag.Application.Configuration;
 using PrivateRag.Application.Embeddings;
 using PrivateRag.Application.Ingestion;
+using PrivateRag.Application.Audit;
 using PrivateRag.Application.SystemStatus;
 using Microsoft.Extensions.Hosting;
+using PrivateRag.Infrastructure.Audit;
 using PrivateRag.Infrastructure.Privacy;
 using PrivateRag.Infrastructure.Chunking;
 using PrivateRag.Infrastructure.Documents;
@@ -37,6 +39,9 @@ public static class DependencyInjection
         services.Configure<ChunkingOptions>(configuration.GetSection(ChunkingOptions.SectionName));
         services.Configure<OcrOptions>(configuration.GetSection(OcrOptions.SectionName));
         services.Configure<PrivacyOptions>(configuration.GetSection(PrivacyOptions.SectionName));
+        services.Configure<EncryptionOptions>(configuration.GetSection(EncryptionOptions.SectionName));
+        // Fail fast: with encryption enabled (the default) a missing or malformed master key stops the host.
+        (configuration.GetSection(EncryptionOptions.SectionName).Get<EncryptionOptions>() ?? new EncryptionOptions()).Validate();
         services.AddHostedService<PrivacyStartupValidator>();
 
         var connectionString = configuration.GetConnectionString("DefaultConnection");
@@ -73,6 +78,11 @@ public static class DependencyInjection
         services.AddScoped<IDatabaseStatusService, DatabaseStatusService>();
         services.AddScoped<IOcrStatusService, OcrStatusService>();
         services.AddScoped<IPrivacyStatusService, PrivacyStatusService>();
+        services.AddScoped<IEncryptionStatusService, EncryptionStatusService>();
+        services.AddSingleton<IEncryptionRotationService, EncryptionRotationService>();
+        services.AddScoped<IStorageCheckService, StorageCheckService>();
+        services.AddScoped<IQueryAuditLog, QueryAuditLog>();
+        services.AddScoped<IAuditQueryService, AuditQueryService>();
         services.AddScoped<IDocumentProcessor, DocumentProcessor>();
         services.AddScoped<IDocumentService, DocumentService>();
         services.AddScoped<IDocumentChunkQueryService, DocumentChunkQueryService>();

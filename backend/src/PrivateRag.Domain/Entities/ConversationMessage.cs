@@ -88,4 +88,11 @@ public sealed class ConversationMessage
     public Conversation Conversation { get; private set; } = null!;
 
     public bool IsUser => Role == ConversationRoles.User;
+
+    /// <summary>Rewrites the cited sources, e.g. after a cited document was deleted (FR-7).</summary>
+    public void ReplaceSources(string sourcesJson)
+    {
+        ArgumentNullException.ThrowIfNull(sourcesJson);
+        SourcesJson = sourcesJson;
+    }
 }

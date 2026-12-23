@@ -81,6 +81,41 @@ public sealed class DocumentProcessor : IDocumentProcessor
         _logger = logger;
     }
 
+    /// <summary>
+    /// The extractors read from a path, so the (possibly encrypted) stored file is decrypted to a
+    /// private temporary file that is deleted afterwards (ADR-0006). A legacy plaintext file is
+    /// encrypted in place once it has been read (reindex upgrades it).
+    /// </summary>
+    private async Task<IReadOnlyList<ExtractedPage>> ExtractStoredFileAsync(Document document, CancellationToken cancellationToken)
+    {
+        var tempPath = Path.Combine(Path.GetTempPath(), $"privaterag-{Guid.NewGuid():N}{document.Extension}");
+
+        try
+        {
+            await using (var stored = await _fileStorage.OpenReadAsync(document.StoredFileName, cancellationToken))
+            await using (var temp = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                await stored.CopyToAsync(temp, cancellationToken);
+            }
+
+            var pages = await _textExtractor.ExtractAsync(tempPath, document.Extension, cancellationToken);
+
+            if (await _fileStorage.EnsureEncryptedAsync(document.StoredFileName, cancellationToken) == EncryptionRewriteResult.Rewritten)
+            {
+                _logger.LogInformation("Encrypted stored file of document {DocumentId} (legacy plaintext)", document.Id);
+            }
+
+            return pages;
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
+            {
+                File.Delete(tempPath);
+            }
+        }
+    }
+
     internal static string EmbeddingFailedMessage(EmbeddingProviderException exception, string provider) =>
         exception.IsTransient
             ? $"The embedding provider ({provider}) is unreachable or overloaded. The chunks were kept; reindex once it is running."
@@ -117,10 +152,7 @@ public sealed class DocumentProcessor : IDocumentProcessor
             document.StartExtraction(DateTimeOffset.UtcNow);
             await _db.SaveChangesAsync(cancellationToken);
 
-            var pages = await _textExtractor.ExtractAsync(
-                _fileStorage.GetFullPath(document.StoredFileName),
-                document.Extension,
-                cancellationToken);
+            var pages = await ExtractStoredFileAsync(document, cancellationToken);
 
             foreach (var page in pages)
             {

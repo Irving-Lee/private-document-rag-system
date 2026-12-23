@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
+using PrivateRag.Application.Abstractions;
 using PrivateRag.Application.Privacy;
 using PrivateRag.Application.Search;
 using PrivateRag.Domain.Entities;
@@ -33,6 +34,7 @@ public sealed class ConversationAnswerService : IConversationAnswerService
     private readonly IQueryRewriter _rewriter;
     private readonly IChatModel? _model;
     private readonly ChatOptions _options;
+    private readonly IQueryAuditLog? _audit;
     private readonly TimeProvider _time;
     private readonly ILogger<ConversationAnswerService> _logger;
 
@@ -43,7 +45,8 @@ public sealed class ConversationAnswerService : IConversationAnswerService
         IEnumerable<IChatModel> models,
         ChatOptions options,
         TimeProvider time,
-        ILogger<ConversationAnswerService> logger)
+        ILogger<ConversationAnswerService> logger,
+        IQueryAuditLog? audit = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(search);
@@ -59,6 +62,7 @@ public sealed class ConversationAnswerService : IConversationAnswerService
         _options = options;
         _time = time;
         _logger = logger;
+        _audit = audit;
     }
 
     public async Task<ConversationAnswerDto> AskAsync(Guid conversationId, AnswerRequest request, CancellationToken cancellationToken = default)
@@ -170,7 +174,7 @@ public sealed class ConversationAnswerService : IConversationAnswerService
             ? ChatMessage.User($"Question: {question}\n\nSources: none.")
             : ChatMessage.User(PromptBuilder.BuildUserMessage(question, sources)));
 
-        return new Turn(conversation, model, rewrite, question, search.Mode,
+        return new Turn(conversation, model, rewrite, question, searchRequest, search.Mode,
             sources.Count == 0 ? AnswerService.NoResultsNotice : search.Notice, sources, messages);
     }
 
@@ -178,6 +182,7 @@ public sealed class ConversationAnswerService : IConversationAnswerService
     {
         var (text, cited, found) = PromptBuilder.ProcessAnswer(rawAnswer, turn.Sources);
         stopwatch.Stop();
+        await WriteAuditAsync(turn, found, cancellationToken);
         var now = _time.GetUtcNow();
         var position = turn.Conversation.Messages.Count + 1;
 
@@ -211,6 +216,28 @@ public sealed class ConversationAnswerService : IConversationAnswerService
             PrivacyPolicy.AnswersAreLocal(_options));
     }
 
+    /// <summary>FR-8: the conversation id, the question as typed and the context sent to the model. Failures are logged only.</summary>
+    private async Task WriteAuditAsync(Turn turn, bool found, CancellationToken cancellationToken)
+    {
+        if (_audit is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await _audit.WriteAsync(
+                AuditEntryFactory.Create(
+                    turn.Conversation.Id, turn.Question.Trim(), turn.SearchRequest, turn.Sources, turn.SearchMode,
+                    turn.Model, _options, found, _time.GetUtcNow()),
+                cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            _logger.LogWarning(exception, "Could not write the query audit record");
+        }
+    }
+
     public static string TitleFor(string question) => new Conversation(Guid.NewGuid(), question, DateTimeOffset.UnixEpoch).Title;
 
     private static ChatMessage ToChatMessage(ConversationMessage message) =>
@@ -221,6 +248,7 @@ public sealed class ConversationAnswerService : IConversationAnswerService
         IChatModel Model,
         RewriteResult Rewrite,
         string Question,
+        SearchRequest SearchRequest,
         string SearchMode,
         string? Notice,
         IReadOnlyList<PromptSource> Sources,

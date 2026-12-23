@@ -20,6 +20,8 @@ jobs:
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
       DOTNET_NOLOGO: "1"
+      # Test-only master key for file encryption (ADR-0006); real keys never go in the repository.
+      Encryption__MasterKey: "dmF1bHQtY2ktdGVzdC1rZXktMDAwMDAwMDAwMDAwMDA="
     steps:
       - uses: actions/checkout@v7
 
@@ -72,6 +74,8 @@ jobs:
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
       DOTNET_NOLOGO: "1"
+      # Test-only master key for file encryption (ADR-0006); real keys never go in the repository.
+      Encryption__MasterKey: "dmF1bHQtY2ktdGVzdC1rZXktMDAwMDAwMDAwMDAwMDA="
       PRIVATERAG_EVAL_CONNECTION: "Host=localhost;Port=5432;Database=private_rag_eval;Username=appuser;Password=apppassword"
     services:
       postgres:

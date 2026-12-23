@@ -17,7 +17,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261223134431_AddDocumentCloudAllowed";
+    public override string LastMigrationId => "20261223135902_AddQueryAudit";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -376,6 +376,82 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("embedding_models");
             });
 
+        modelBuilder.Entity("PrivateRag.Domain.Entities.QueryAudit", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid")
+                    .HasColumnName("id");
+
+                b.Property<Guid?>("ConversationId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("conversation_id");
+
+                b.Property<string>("FiltersJson")
+                    .IsRequired()
+                    .HasColumnType("jsonb")
+                    .HasColumnName("filters");
+
+                b.Property<bool>("Found")
+                    .HasColumnType("boolean")
+                    .HasColumnName("found");
+
+                b.Property<string>("ModelUsed")
+                    .IsRequired()
+                    .HasMaxLength(128)
+                    .HasColumnType("character varying(128)")
+                    .HasColumnName("model_used");
+
+                b.Property<string>("Question")
+                    .IsRequired()
+                    .HasMaxLength(4000)
+                    .HasColumnType("character varying(4000)")
+                    .HasColumnName("question");
+
+                b.Property<string>("RetrievedChunkIdsJson")
+                    .IsRequired()
+                    .HasColumnType("jsonb")
+                    .HasColumnName("retrieved_chunk_ids");
+
+                b.Property<string>("SearchMode")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)")
+                    .HasColumnName("search_mode");
+
+                b.Property<DateTimeOffset>("TimestampUtc")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("timestamp_utc");
+
+                b.Property<bool>("WasCloudCall")
+                    .HasColumnType("boolean")
+                    .HasColumnName("was_cloud_call");
+
+                b.HasKey("Id");
+
+                b.HasIndex("TimestampUtc")
+                    .HasDatabaseName("ix_query_audit_timestamp");
+
+                b.ToTable("query_audit");
+            });
+
+        modelBuilder.Entity("PrivateRag.Domain.Entities.QueryAuditDocument", b =>
+            {
+                b.Property<Guid>("QueryAuditId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("query_audit_id");
+
+                b.Property<Guid>("DocumentId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("document_id");
+
+                b.HasKey("QueryAuditId", "DocumentId");
+
+                b.HasIndex("DocumentId")
+                    .HasDatabaseName("ix_query_audit_documents_document");
+
+                b.ToTable("query_audit_documents");
+            });
+
         modelBuilder.Entity("PrivateRag.Domain.Entities.ConversationMessage", b =>
             {
                 b.HasOne("PrivateRag.Domain.Entities.Conversation", "Conversation")
@@ -409,6 +485,17 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Document");
             });
 
+        modelBuilder.Entity("PrivateRag.Domain.Entities.QueryAuditDocument", b =>
+            {
+                b.HasOne("PrivateRag.Domain.Entities.QueryAudit", "QueryAudit")
+                    .WithMany("Documents")
+                    .HasForeignKey("QueryAuditId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("QueryAudit");
+            });
+
         modelBuilder.Entity("PrivateRag.Domain.Entities.Conversation", b =>
             {
                 b.Navigation("Messages");
@@ -419,6 +506,11 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Chunks");
 
                 b.Navigation("Pages");
+            });
+
+        modelBuilder.Entity("PrivateRag.Domain.Entities.QueryAudit", b =>
+            {
+                b.Navigation("Documents");
             });
 #pragma warning restore 612, 618
     }

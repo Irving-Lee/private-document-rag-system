@@ -40,6 +40,9 @@ public sealed class ApiFixture : IAsyncLifetime
 
     public string? ConnectionString { get; private set; }
 
+    /// <summary>Test-only master key for stored-file encryption (ADR-0006).</summary>
+    public const string TestKey = "dmF1bHQtY2ktdGVzdC1rZXktMDAwMDAwMDAwMDAwMDA=";
+
     public string StoragePath { get; } = Path.Combine(Path.GetTempPath(), "privaterag-it-" + Guid.NewGuid().ToString("N"));
 
     public HttpClient CreateClient() =>
@@ -55,6 +58,7 @@ public sealed class ApiFixture : IAsyncLifetime
             builder.UseSetting("ConnectionStrings:DefaultConnection", ConnectionString);
             builder.UseSetting("DocumentStorage:BasePath", Path.Combine(Path.GetTempPath(), "privaterag-it-noembed-" + Guid.NewGuid().ToString("N")));
             builder.UseSetting("Urls", "http://localhost:0");
+            builder.UseSetting("Encryption:MasterKey", TestKey);
             builder.UseSetting("Embedding:Enabled", "false");
             builder.UseSetting("Chat:Enabled", "false");
             builder.ConfigureServices(services => services.AddSingleton<IStartupFilter, LoopbackRemoteIpFilter>());
@@ -71,6 +75,7 @@ public sealed class ApiFixture : IAsyncLifetime
             builder.UseSetting("ConnectionStrings:DefaultConnection", ConnectionString);
             builder.UseSetting("DocumentStorage:BasePath", Path.Combine(Path.GetTempPath(), "privaterag-it-cloud-" + Guid.NewGuid().ToString("N")));
             builder.UseSetting("Urls", "http://localhost:0");
+            builder.UseSetting("Encryption:MasterKey", TestKey);
             builder.UseSetting("Privacy:Mode", "AllowCloud");
             builder.UseSetting("Embedding:Enabled", "true");
             builder.UseSetting("Embedding:Provider", "gemini");
@@ -140,6 +145,7 @@ public sealed class ApiFixture : IAsyncLifetime
             builder.UseSetting("ConnectionStrings:DefaultConnection", connectionString);
             builder.UseSetting("DocumentStorage:BasePath", StoragePath);
             builder.UseSetting("Urls", "http://localhost:0");
+            builder.UseSetting("Encryption:MasterKey", TestKey);
             builder.UseSetting("Embedding:Enabled", "true");
             builder.UseSetting("Embedding:Provider", "ollama");
             builder.UseSetting("Embedding:Model", Embedding.ModelId);

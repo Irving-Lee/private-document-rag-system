@@ -16,6 +16,8 @@ public sealed class SystemController : ControllerBase
     private readonly ChatOptions _chatOptions;
     private readonly IPrivacyStatusService _privacyStatusService;
     private readonly IChatModel? _chatModel;
+    private readonly IEncryptionStatusService _encryptionStatusService;
+    private readonly IStorageCheckService _storageCheckService;
 
     public SystemController(
         IDatabaseStatusService databaseStatusService,
@@ -23,7 +25,9 @@ public sealed class SystemController : ControllerBase
         IOcrStatusService ocrStatusService,
         ChatOptions chatOptions,
         IEnumerable<IChatModel> chatModels,
-        IPrivacyStatusService privacyStatusService)
+        IPrivacyStatusService privacyStatusService,
+        IEncryptionStatusService encryptionStatusService,
+        IStorageCheckService storageCheckService)
     {
         _databaseStatusService = databaseStatusService;
         _embeddingStatusService = embeddingStatusService;
@@ -31,6 +35,8 @@ public sealed class SystemController : ControllerBase
         _chatOptions = chatOptions;
         _chatModel = chatModels.SingleOrDefault();
         _privacyStatusService = privacyStatusService;
+        _encryptionStatusService = encryptionStatusService;
+        _storageCheckService = storageCheckService;
     }
 
     [HttpGet("database-status")]
@@ -65,6 +71,22 @@ public sealed class SystemController : ControllerBase
     {
         var result = await _privacyStatusService.GetStatusAsync(cancellationToken);
         return Ok(result);
+    }
+
+    /// <summary>Encryption of stored files: counts only, never the key (ADR-0006).</summary>
+    [HttpGet("encryption-status")]
+    [ProducesResponseType(typeof(EncryptionStatusDto), StatusCodes.Status200OK)]
+    public async Task<ActionResult<EncryptionStatusDto>> GetEncryptionStatus(CancellationToken cancellationToken)
+    {
+        return Ok(await _encryptionStatusService.GetStatusAsync(cancellationToken));
+    }
+
+    /// <summary>FR-7 housekeeping: documents whose file is missing and stored files without a document.</summary>
+    [HttpGet("storage-check")]
+    [ProducesResponseType(typeof(StorageCheckDto), StatusCodes.Status200OK)]
+    public async Task<ActionResult<StorageCheckDto>> GetStorageCheck(CancellationToken cancellationToken)
+    {
+        return Ok(await _storageCheckService.CheckAsync(cancellationToken));
     }
 
     /// <summary>Answer model configuration and a live probe; reachable is null when disabled.</summary>

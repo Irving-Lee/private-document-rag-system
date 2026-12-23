@@ -25,6 +25,7 @@ public sealed class InfrastructureOptionsTests
             ["DocumentStorage:BasePath"] = "/tmp/eval-storage",
             ["Ocr:RenderDpi"] = "150",
             ["Ocr:LowConfidenceThreshold"] = "55",
+            ["Encryption:MasterKey"] = "dmF1bHQtY2ktdGVzdC1rZXktMDAwMDAwMDAwMDAwMDA=",
         }).Build());
 
         using var provider = services.BuildServiceProvider();
@@ -33,5 +34,35 @@ public sealed class InfrastructureOptionsTests
         Assert.Equal("/tmp/eval-storage", provider.GetRequiredService<IOptions<DocumentStorageOptions>>().Value.BasePath);
         var ocr = provider.GetRequiredService<IOptions<OcrOptions>>().Value;
         Assert.Equal((150, 55.0), (ocr.RenderDpi, ocr.LowConfidenceThreshold));
+    }
+
+    [Fact]
+    public void AddInfrastructure_EncryptionEnabledWithoutKey_FailsAtStartup()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+
+        var exception = Assert.Throws<InvalidOperationException>(() => services.AddInfrastructure(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:DefaultConnection"] = "Host=localhost;Database=unused;Username=unused;Password=unused",
+        }).Build()));
+
+        Assert.Contains("Encryption:MasterKey", exception.Message);
+    }
+
+    [Fact]
+    public void AddInfrastructure_EncryptionDisabled_NeedsNoKey()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+
+        services.AddInfrastructure(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:DefaultConnection"] = "Host=localhost;Database=unused;Username=unused;Password=unused",
+            ["Encryption:Enabled"] = "false",
+        }).Build());
+
+        using var provider = services.BuildServiceProvider();
+        Assert.False(provider.GetRequiredService<IOptions<EncryptionOptions>>().Value.Enabled);
     }
 }

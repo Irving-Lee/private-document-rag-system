@@ -7,6 +7,7 @@ using Microsoft.Extensions.Options;
 using Npgsql;
 using PrivateRag.Application.Abstractions;
 using PrivateRag.Application.Configuration;
+using PrivateRag.Application.Chat;
 using PrivateRag.Application.Documents;
 using PrivateRag.Application.Ingestion;
 using PrivateRag.Domain.Entities;
@@ -208,9 +209,71 @@ public sealed class DocumentService : IDocumentService
         _fileStorage.Delete(document.StoredFileName);
 
         _db.Documents.Remove(document);
+
+        // Complete deletion (FR-7): audit records and conversations forget the document too.
+        // Pages, chunks and vectors go with the row (cascade).
+        await ScrubAuditAsync(id, cancellationToken);
+        await ScrubConversationsAsync(id, cancellationToken);
+
         await _db.SaveChangesAsync(cancellationToken);
 
         return true;
+    }
+
+    private async Task ScrubAuditAsync(Guid documentId, CancellationToken cancellationToken)
+    {
+        var audits = await _db.QueryAudits
+            .Include(audit => audit.Documents)
+            .Where(audit => audit.Documents.Any(link => link.DocumentId == documentId))
+            .ToListAsync(cancellationToken);
+
+        if (audits.Count == 0)
+        {
+            return;
+        }
+
+        var chunkIds = await _db.DocumentChunks
+            .Where(chunk => chunk.DocumentId == documentId)
+            .Select(chunk => chunk.Id)
+            .ToListAsync(cancellationToken);
+
+        var removed = 0;
+        foreach (var audit in audits)
+        {
+            if (audit.RemoveDocument(documentId, chunkIds))
+            {
+                _db.QueryAudits.Remove(audit);
+                removed++;
+            }
+        }
+
+        _logger.LogInformation(
+            "Deletion: removed document {DocumentId} from {Updated} audit record(s), {Removed} of them deleted entirely",
+            documentId,
+            audits.Count,
+            removed);
+    }
+
+    private async Task ScrubConversationsAsync(Guid documentId, CancellationToken cancellationToken)
+    {
+        var messages = await _db.ConversationMessages
+            .Where(message => message.SourcesJson != "[]")
+            .ToListAsync(cancellationToken);
+
+        var updated = 0;
+        foreach (var message in messages)
+        {
+            if (ConversationSourceScrubber.RemoveDocument(message.SourcesJson, documentId) is { } scrubbed)
+            {
+                message.ReplaceSources(scrubbed);
+                updated++;
+            }
+        }
+
+        if (updated > 0)
+        {
+            _logger.LogInformation("Deletion: removed document {DocumentId} from {Count} stored answer(s)", documentId, updated);
+        }
     }
 
     public DocumentConfigurationDto GetConfiguration() => new(

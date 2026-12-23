@@ -171,7 +171,7 @@ public sealed class ApiFixture : IAsyncLifetime
 
         if (truncateExisting)
         {
-            await db.Database.ExecuteSqlRawAsync("TRUNCATE TABLE documents CASCADE;");
+            await db.Database.ExecuteSqlRawAsync("TRUNCATE TABLE documents, query_audit CASCADE;");
         }
     }
 

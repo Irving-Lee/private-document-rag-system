@@ -92,8 +92,15 @@ public sealed class DocumentProcessor : IDocumentProcessor
 
         try
         {
+            var tempOptions = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
+            if (!OperatingSystem.IsWindows())
+            {
+                // The shared temp directory: the plaintext copy must not be readable by other users (ADR-0006).
+                tempOptions.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            }
+
             await using (var stored = await _fileStorage.OpenReadAsync(document.StoredFileName, cancellationToken))
-            await using (var temp = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            await using (var temp = new FileStream(tempPath, tempOptions))
             {
                 await stored.CopyToAsync(temp, cancellationToken);
             }

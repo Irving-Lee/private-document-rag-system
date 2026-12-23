@@ -32,6 +32,8 @@ MaySendToCloud(mode, docType, allowsCloud) =
 
 A skipped document is still ingested: chunks are stored, the document becomes `Ready` with `embedding_model_id = NULL`, and keyword search finds it (the vector side only matches rows of the current embedding model). The UI labels it "No vectors (keyword-only search)". Consent is per document on purpose: it is a single, auditable decision, not a dialog on every request.
 
+Restricted text also stays away from a non-local answer model, whatever the mode: `Chat:Endpoint` may only be remote in `AllowCloud` mode, and then `PrivacyPolicy.MayAnswerFrom` removes Restricted passages from the context (and so from the prompt and the audit record) before the model is called. When nothing else matches, the model is not called and the user sees "Only restricted documents (Medical, Tax) matched, and they stay on this machine...". The conversation rewriter gets no earlier turns with a remote chat endpoint, because stored answers may quote Restricted documents. Passages from non-restricted documents still go to the remote model, as the global opt-in implies.
+
 ### D3 – Transparency
 
 - `GET /api/system/privacy-status` reports the mode, the embedding and answer models, whether each endpoint is local, whether a cloud embedding provider is in use and how many documents have no vectors. It never returns keys or file paths.
@@ -44,4 +46,4 @@ Section 8.1 also lists other devices on the LAN as a threat. The API binds to lo
 
 ## Consequences
 
-The default configuration cannot send document text anywhere but Ollama and Tesseract. Operators who want a cloud model set `Privacy:Mode=AllowCloud`, tick the consent box per document and accept that Restricted types stay local. Documents without vectors use more CPU on keyword search but stay searchable. Gemini documents uploaded before this change have no consent flag; they must be re-uploaded (or their row updated deliberately) before they are embedded again in AllowCloud mode.
+The default configuration cannot send document text anywhere but Ollama and Tesseract. In `AllowCloud` mode with a remote chat endpoint, answers never use Restricted documents. Operators who want a cloud model set `Privacy:Mode=AllowCloud`, tick the consent box per document and accept that Restricted types stay local. Documents without vectors use more CPU on keyword search but stay searchable. Gemini documents uploaded before this change have no consent flag; they must be re-uploaded (or their row updated deliberately) before they are embedded again in AllowCloud mode.

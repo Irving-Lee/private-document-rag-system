@@ -154,8 +154,24 @@ public sealed class AnswerService : IAnswerService
 
         var searchRequest = new SearchRequest(question, top, request.DocTypes, request.Tags, request.DocumentDateFrom, request.DocumentDateTo);
         var search = await _search.SearchAsync(searchRequest, cancellationToken);
-        var sources = PromptBuilder.SelectContext(search.Results, _options.MaxContextCharacters);
-        return (searchRequest, sources, search.Mode, sources.Count == 0 ? NoResultsNotice : search.Notice);
+        var (results, notice) = ApplyRestrictedPolicy(search.Results, search.Notice, _options);
+        var sources = PromptBuilder.SelectContext(results, _options.MaxContextCharacters);
+        return (searchRequest, sources, search.Mode, sources.Count == 0 ? notice ?? NoResultsNotice : notice);
+    }
+
+    /// <summary>
+    /// ADR-0015: Restricted documents (Medical, Tax) stay on this machine, so when the answer model
+    /// is not local their passages are removed before the prompt (and the audit record) are built.
+    /// </summary>
+    public static (IReadOnlyList<SearchResultItemDto> Results, string? Notice) ApplyRestrictedPolicy(
+        IReadOnlyList<SearchResultItemDto> results,
+        string? searchNotice,
+        ChatOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(results);
+
+        var allowed = results.Where(result => PrivacyPolicy.MayAnswerFrom(result.DocType, options)).ToList();
+        return allowed.Count == results.Count ? (results, searchNotice) : (allowed, PrivacyPolicy.RestrictedSourcesNotice);
     }
 
     /// <summary>FR-8: records which chunks went to which model. An audit failure is logged, never shown to the user.</summary>
@@ -212,7 +228,9 @@ public sealed class AnswerService : IAnswerService
     {
         var (text, cited, found) = PromptBuilder.ProcessAnswer(answer, sources);
         stopwatch.Stop();
-        return new AnswerResponseDto(text, found, found ? notice : NoResultsNotice, searchMode, modelId, stopwatch.ElapsedMilliseconds, cited,
-            processedLocally);
+        // "Not found" normally replaces the search notice, but the restricted-documents notice explains why.
+        var withheld = notice == PrivacyPolicy.RestrictedSourcesNotice;
+        return new AnswerResponseDto(text, found, found || withheld ? notice : NoResultsNotice, searchMode, modelId,
+            stopwatch.ElapsedMilliseconds, cited, processedLocally);
     }
 }

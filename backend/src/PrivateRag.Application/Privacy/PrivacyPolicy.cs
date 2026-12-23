@@ -12,6 +12,10 @@ using PrivateRag.Domain.Enums;
 /// </summary>
 public static class PrivacyPolicy
 {
+    /// <summary>Shown when matching Restricted documents were withheld because the answer model is not local.</summary>
+    public const string RestrictedSourcesNotice =
+        "Only restricted documents (Medical, Tax) matched, and they stay on this machine: they are not sent to a model outside it.";
+
     /// <summary>True for http(s) endpoints whose host is a loopback address.</summary>
     public static bool IsLocalEndpoint(string? endpoint) =>
         Uri.TryCreate(endpoint, UriKind.Absolute, out var uri)
@@ -20,6 +24,17 @@ public static class PrivacyPolicy
 
     /// <summary>Restricted document types stay on local models even in <see cref="PrivacyMode.AllowCloud"/>.</summary>
     public static bool IsRestricted(DocumentType docType) => docType is DocumentType.Medical or DocumentType.Tax;
+
+    /// <summary>
+    /// Whether text from this document type may reach the answer model (ADR-0015): Restricted text
+    /// only when the chat endpoint is on this machine, whatever the privacy mode.
+    /// </summary>
+    public static bool MayAnswerFrom(string docType, ChatOptions chat)
+    {
+        ArgumentNullException.ThrowIfNull(chat);
+        return !(Enum.TryParse<DocumentType>(docType, ignoreCase: false, out var type) && IsRestricted(type))
+            || AnswersAreLocal(chat);
+    }
 
     /// <summary>Whether this document's text may be sent to a cloud provider.</summary>
     public static bool MaySendToCloud(PrivacyMode mode, DocumentType docType, bool documentAllowsCloud) =>

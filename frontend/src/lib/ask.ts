@@ -22,6 +22,8 @@ export type AnswerResponse = {
   model: string;
   tookMs: number;
   sources: AnswerSource[];
+  /** The model ran on a loopback endpoint (ADR-0015). */
+  processedLocally: boolean;
 };
 
 export type AskRequest = {

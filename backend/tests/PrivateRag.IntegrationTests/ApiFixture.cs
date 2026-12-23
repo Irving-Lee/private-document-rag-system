@@ -60,6 +60,33 @@ public sealed class ApiFixture : IAsyncLifetime
             builder.ConfigureServices(services => services.AddSingleton<IStartupFilter, LoopbackRemoteIpFilter>());
         });
 
+    /// <summary>
+    /// An API host on the same database configured for a cloud embedding provider with
+    /// <c>Privacy:Mode=AllowCloud</c>; the fake model stands in for Gemini. Its own in-process
+    /// ingestion queue processes uploads sent through it. Dispose it after use.
+    /// </summary>
+    public WebApplicationFactory<Program> CreateApiWithCloudEmbedding() =>
+        new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("ConnectionStrings:DefaultConnection", ConnectionString);
+            builder.UseSetting("DocumentStorage:BasePath", Path.Combine(Path.GetTempPath(), "privaterag-it-cloud-" + Guid.NewGuid().ToString("N")));
+            builder.UseSetting("Urls", "http://localhost:0");
+            builder.UseSetting("Privacy:Mode", "AllowCloud");
+            builder.UseSetting("Embedding:Enabled", "true");
+            builder.UseSetting("Embedding:Provider", "gemini");
+            builder.UseSetting("Embedding:Model", "gemini-embedding-001");
+            builder.UseSetting("Embedding:ApiKey", "test-key");
+            builder.UseSetting("Embedding:Endpoint", "https://generativelanguage.googleapis.com");
+            builder.UseSetting("Chat:Enabled", "false");
+            builder.ConfigureServices(services => services.AddSingleton<IStartupFilter, LoopbackRemoteIpFilter>());
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<IEmbeddingModel>();
+                services.AddSingleton<IEmbeddingModel>(Embedding);
+                services.RemoveAll<IChatModel>();
+            });
+        });
+
     public async Task InitializeAsync()
     {
         // Local fallback when Docker cannot run (e.g. restricted kernels):

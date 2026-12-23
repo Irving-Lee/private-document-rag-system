@@ -141,6 +141,7 @@ function AssistantMessage({
           <p className="muted chat-meta">
             {message.sources.length} source{message.sources.length === 1 ? "" : "s"} &middot; {message.tookMs} ms
             {message.model && <> &middot; {message.model}</>}
+            {message.processedLocally && <> &middot; <span className="privacy-badge">Processed locally</span></>}
           </p>
         )}
 
@@ -314,7 +315,11 @@ export default function ChatSection() {
       if (activeIdRef.current !== targetId) {
         return;
       }
-      setMessages((current) => [...current, done.question, done.answer]);
+      setMessages((current) => [
+        ...current,
+        done.question,
+        { ...done.answer, processedLocally: done.processedLocally },
+      ]);
       setPending(null);
       setStreamText("");
     }

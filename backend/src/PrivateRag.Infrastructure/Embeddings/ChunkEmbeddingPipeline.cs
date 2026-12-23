@@ -38,6 +38,9 @@ public sealed class ChunkEmbeddingPipeline
 
     public string Provider => _model.Provider;
 
+    /// <summary>True when the configured provider is a cloud service (Gemini).</summary>
+    public bool IsCloud => _options.IsGemini;
+
     /// <summary>
     /// Vectors of the document's current chunks for the configured model, keyed by embedded
     /// text hash. Must be called before the old chunks are replaced (deleting them cascades).

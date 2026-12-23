@@ -8,9 +8,11 @@ import {
   fetchDatabaseStatus,
   fetchEmbeddingStatus,
   fetchHealth,
+  fetchPrivacyStatus,
   type DatabaseStatus,
   type EmbeddingStatus,
   type HealthStatus,
+  type PrivacyStatus,
 } from "@/lib/api";
 import { API_BASE_URL } from "@/lib/apiClient";
 
@@ -27,11 +29,15 @@ export default function HomePage() {
   const [embedding, setEmbedding] = useState<ViewState<EmbeddingStatus>>({
     state: "loading",
   });
+  const [privacy, setPrivacy] = useState<ViewState<PrivacyStatus>>({
+    state: "loading",
+  });
 
   const load = useCallback(async () => {
     setHealth({ state: "loading" });
     setDatabase({ state: "loading" });
     setEmbedding({ state: "loading" });
+    setPrivacy({ state: "loading" });
 
     const healthResult = await fetchHealth();
     setHealth(
@@ -52,6 +58,13 @@ export default function HomePage() {
       embeddingResult.ok
         ? { state: "ok", value: embeddingResult.data }
         : { state: "error", message: embeddingResult.error },
+    );
+
+    const privacyResult = await fetchPrivacyStatus();
+    setPrivacy(
+      privacyResult.ok
+        ? { state: "ok", value: privacyResult.data }
+        : { state: "error", message: privacyResult.error },
     );
   }, []);
 
@@ -139,6 +152,38 @@ export default function HomePage() {
                 </p>
               </>
             ))}
+        </article>
+        <article className="card">
+          <h2>Privacy</h2>
+          <p className="endpoint">{API_BASE_URL}/api/system/privacy-status</p>
+          {privacy.state === "loading" && <p className="muted">Checking&hellip;</p>}
+          {privacy.state === "error" && (
+            <p className="bad">Unreachable &mdash; {privacy.message}</p>
+          )}
+          {privacy.state === "ok" && (
+            <>
+              <p className={privacy.value.localOnly ? "good" : "bad"}>
+                {privacy.value.localOnly
+                  ? "LocalOnly: nothing is sent off this machine"
+                  : "AllowCloud: cloud services may be used with per-document consent"}
+              </p>
+              <p className="muted">
+                Embeddings: {privacy.value.embeddingProvider} / {privacy.value.embeddingModel}{" "}
+                ({privacy.value.embeddingEndpointLocal ? "local endpoint" : "remote endpoint"})
+              </p>
+              <p className="muted">
+                Answers: {privacy.value.chatModel}{" "}
+                ({privacy.value.chatEndpointLocal ? "local endpoint" : "remote endpoint"})
+              </p>
+              {privacy.value.documentsWithoutVectors > 0 && (
+                <p className="muted">
+                  {privacy.value.documentsWithoutVectors} document(s) have no vectors and are
+                  found by keywords only.
+                </p>
+              )}
+              {privacy.value.message && <p className="bad">{privacy.value.message}</p>}
+            </>
+          )}
         </article>
       </section>
 

@@ -18,6 +18,7 @@ A local-first system for ingesting private documents (leases, policies, contract
 | 7 | Follow-up conversations: PostgreSQL conversation store, query rewriting with fallback, history-aware prompt, Chat UI ([ADR-0011](docs/adr/0011-follow-up-conversations.md)) | Done |
 | 8 | RAG evaluation harness: synthetic corpus, 73-item golden set, metrics and LLM judge, console runner, CI retrieval gate ([ADR-0012](docs/adr/0012-rag-evaluation-harness.md)) | Done |
 | 9 | Real-world docs: local Tesseract for scanned PDFs and images, per-page confidence and a low-confidence warning, layout-based Markdown tables ([ADR-0013](docs/adr/0013-ocr-and-table-extraction.md)); Word `.docx` with headings, lists and tables ([ADR-0014](docs/adr/0014-docx-extraction.md)); 89-item golden set | Done |
+| 10a | Privacy hardening: LocalOnly mode (default), per-document cloud consent, restricted types stay local, privacy status ([ADR-0015](docs/adr/0015-privacy-modes-and-cloud-consent.md)) | Done |
 
 ## Stack
 
@@ -42,11 +43,11 @@ backend/
   src/PrivateRag.Domain          Document aggregate, pages, chunks, lifecycle rules
   src/PrivateRag.Infrastructure  EF Core, file storage, PDF/Word/text extraction, OCR, queue, processor,
                                  embedding adapters (Ollama, Gemini), chat model (Ollama), conversation store
-  tests/PrivateRag.Application.Tests      structure parser, chunker, context header, page map, validator, embedding options, RRF, snippet, search validation, lifecycle, chat, conversations, the fallback, OCR and table rules, evaluation (319)
+  tests/PrivateRag.Application.Tests      structure parser, chunker, context header, page map, validator, embedding options, RRF, snippet, search validation, lifecycle, chat, conversations, the fallback, OCR and table rules, privacy policy, evaluation (346)
   tests/PrivateRag.Api.Tests              health endpoints, configuration binding, search, ask and conversation endpoints (31)
-  tests/PrivateRag.Infrastructure.Tests   adapters, health checks, batching, retries, embedding pipeline, query embedder, chat model, hybrid and Word extraction, OCR engine, registration (83)
+  tests/PrivateRag.Infrastructure.Tests   adapters, health checks, batching, retries, embedding pipeline, query embedder, chat model, hybrid and Word extraction, OCR engine, privacy guards, registration (92)
   tests/PrivateRag.TestSupport            fakes shared by the test projects (FakeEmbeddingModel, FakeChatModel, FakeSearchService, fakes for chat and conversations)
-  tests/PrivateRag.IntegrationTests       end-to-end, pgvector storage, embedding pipeline, hybrid search, conversations, OCR and Word files against real PostgreSQL (44)
+  tests/PrivateRag.IntegrationTests       end-to-end, pgvector storage, embedding pipeline, hybrid search, conversations, OCR, Word files and cloud-consent privacy against real PostgreSQL (47)
   tests/PrivateRag.Evaluation             console runner for the golden set (not a test project)
 frontend/                        Next.js UI (src/app, src/components, src/lib)
 samples/eval/                    synthetic evaluation corpus, golden.json, baselines
@@ -74,7 +75,7 @@ cd frontend
 npm ci && npm run dev         # http://localhost:3000
 ```
 
-Optional, for local embeddings and semantic search: install [Ollama](https://ollama.com), run `ollama pull bge-m3` and set `Embedding__Enabled=true` before `dotnet run`. Uploaded documents are then embedded after chunking; reindexing reuses vectors of unchanged chunks. Without it, search still works on exact words (keyword-only mode). See [docs/setup.md](docs/setup.md#5-embeddings-optional).
+Optional, for local embeddings and semantic search: install [Ollama](https://ollama.com), run `ollama pull bge-m3` and set `Embedding__Enabled=true` before `dotnet run`. Vault starts in `Privacy:Mode=LocalOnly` and refuses to start with a cloud provider or a remote endpoint; see [ADR-0015](docs/adr/0015-privacy-modes-and-cloud-consent.md). Uploaded documents are then embedded after chunking; reindexing reuses vectors of unchanged chunks. Without it, search still works on exact words (keyword-only mode). See [docs/setup.md](docs/setup.md#5-embeddings-optional).
 
 Tests: `dotnet test backend/PrivateRag.slnx`. Retrieval quality: `dotnet run --project backend/tests/PrivateRag.Evaluation -- --retrieval-only --baseline samples/eval/baseline-retrieval.json` (needs `bge-m3` and an empty `private_rag_eval` database; see [docs/phase-8.md](docs/phase-8.md)). Integration tests start a disposable PostgreSQL container through Testcontainers; if Docker is unavailable, set `PRIVATERAG_TEST_CONNECTION` to an existing database instead. Full instructions are in [docs/setup.md](docs/setup.md).
 
@@ -84,8 +85,8 @@ Tests: `dotnet test backend/PrivateRag.slnx`. Retrieval quality: `dotnet run --p
 
 | Method | Route | Result |
 |---|---|---|
-| `POST` | `/api/documents` | multipart `file`, `docType`, `tags`, `documentDate` → `202` accepted, `200` if the identical file already exists, `400` validation |
-| `GET` | `/api/documents` | list with status, type, tags, pages, chunk/embedded counts, embedding model, error message, `warning` (e.g. low OCR confidence) |
+| `POST` | `/api/documents` | multipart `file`, `docType`, `tags`, `documentDate`, `cloudAllowed` (consent for cloud embedding) → `202` accepted, `200` if the identical file already exists, `400` validation |
+| `GET` | `/api/documents` | list with status, type, tags, pages, chunk/embedded counts, embedding model, `cloudAllowed`, error message, `warning` (e.g. low OCR confidence) |
 | `GET` | `/api/documents/config` | allowed extensions, size and name limits, document types |
 | `GET` | `/api/documents/{id}` | one document (`404` if missing) |
 | `GET` | `/api/documents/{id}/content` | per-page extracted text, extraction method (`Text`/`Ocr`) and OCR confidence (null for text-layer pages and Word files) |
@@ -94,14 +95,15 @@ Tests: `dotnet test backend/PrivateRag.slnx`. Retrieval quality: `dotnet run --p
 | `DELETE` | `/api/documents/{id}` | `204`, removes rows and stored file |
 | `POST` | `/api/search` | JSON `query`, `top`, `docTypes`, `tags`, `documentDateFrom`, `documentDateTo` → `{ mode, notice, tookMs, results }`; keyword-only when embedding is disabled or down; `400` invalid input |
 | `GET` | `/api/search/config` | semantic availability, keyword language, max `top` |
-| `POST` | `/api/ask` | JSON `question`, `top`, `docTypes`, `tags`, `documentDateFrom`, `documentDateTo` → `{ answer, found, notice, searchMode, model, tookMs, sources }` with verified citations; `400` invalid input, `503` model disabled or down |
+| `POST` | `/api/ask` | JSON `question`, `top`, `docTypes`, `tags`, `documentDateFrom`, `documentDateTo` → `{ answer, found, notice, searchMode, model, tookMs, sources, processedLocally }` with verified citations; `400` invalid input, `503` model disabled or down |
 | `POST` | `/api/ask/stream` | same input, `text/event-stream` events `delta`, `done`, `error` |
 | `GET` | `/api/system/llm-status` | answer model: enabled, model, endpoint, reachable |
 | `POST` | `/api/conversations` | `201` new conversation; `GET /api/conversations` lists them, `GET`/`DELETE /api/conversations/{id}` load (`404` if missing) or delete (`204`) |
-| `POST` | `/api/conversations/{id}/ask` | JSON `question` + filters → `{ conversationId, title, notice, question, answer }`; follow-ups are rewritten for search; `400`, `404`, `409` full, `503` model down |
+| `POST` | `/api/conversations/{id}/ask` | JSON `question` + filters → `{ conversationId, title, notice, question, answer, processedLocally }`; follow-ups are rewritten for search; `400`, `404`, `409` full, `503` model down |
 | `POST` | `/api/conversations/{id}/stream` | same input, `text/event-stream` events `meta` (`searchQuery`, `rewritten`, `fallback`), `delta`, `done`, `error` |
 | `GET` | `/api/system/embedding-status` | enabled, provider, model, dimensions, reachable (no secrets) |
 | `GET` | `/api/system/ocr-status` | OCR enabled, Tesseract available, version, languages (no paths) |
+| `GET` | `/api/system/privacy-status` | privacy mode, embedding/answer models and whether their endpoints are local, cloud embedding in use, documents without vectors (no secrets) |
 | `POST` | `/api/admin/embeddings/reindex` | `202` reindex all Ready/Failed documents (loopback only); `409` if embedding is disabled |
 | `GET` | `/health/live`, `/health/ready` | liveness (process up) and readiness (database reachable) |
 
@@ -112,7 +114,8 @@ Uploaded → Extracting → Chunking → Embedding → Ready
           ↘ Failed  (retryable via reindex)
           ↘ Quarantined (unsupported content, e.g. password-protected PDF)
 
-The Embedding step is skipped when Embedding:Enabled is false; Ready then means "chunked".
+The Embedding step is skipped when Embedding:Enabled is false (Ready then means "chunked"),
+and for cloud embedding without consent or for Medical/Tax documents (ADR-0015).
 ```
 
 Upload stores the file and a SHA-256 hash, then returns `202` immediately. A background worker (`IngestionWorker`, backed by an in-memory channel) extracts text page by page (pages without a text layer and image files go through local OCR, Word files are read with their headings, lists and tables), persists `document_pages`, chunks the combined text and marks the document `Ready`; poorly recognised OCR pages set a warning. Interrupted documents are resumed when the API starts. The frontend polls while any document is in a transient status.
@@ -128,5 +131,6 @@ Documents with an identical content hash are not stored twice; the upload return
 - Follow-up conversations: [ADR-0011](docs/adr/0011-follow-up-conversations.md)
 - OCR and tables: [ADR-0013](docs/adr/0013-ocr-and-table-extraction.md)
 - Word files: [ADR-0014](docs/adr/0014-docx-extraction.md)
+- Privacy modes and cloud consent: [ADR-0015](docs/adr/0015-privacy-modes-and-cloud-consent.md)
 - Evaluation harness: [ADR-0012](docs/adr/0012-rag-evaluation-harness.md)
-- Architecture decision records: [modular monolith](docs/adr/0001-modular-monolith.md), [pgvector](docs/adr/0002-vector-store-pgvector.md), [local-first LLM](docs/adr/0003-local-first-llm.md), [React UI](docs/adr/0004-ui-react-nextjs.md), [fixed-window chunking (superseded)](docs/adr/0005-chunking-strategy.md), [encryption at rest](docs/adr/0006-encryption-at-rest.md), [PDF library](docs/adr/0007-pdf-library-pdfpig.md), [structure-aware chunking and embeddings](docs/adr/0008-structure-aware-chunking-and-embeddings.md), [hybrid search](docs/adr/0009-hybrid-search.md), [answers with citations](docs/adr/0010-answers-with-verified-citations.md), [follow-up conversations](docs/adr/0011-follow-up-conversations.md), [evaluation harness](docs/adr/0012-rag-evaluation-harness.md), [OCR and tables](docs/adr/0013-ocr-and-table-extraction.md), [Word files](docs/adr/0014-docx-extraction.md)
+- Architecture decision records: [modular monolith](docs/adr/0001-modular-monolith.md), [pgvector](docs/adr/0002-vector-store-pgvector.md), [local-first LLM](docs/adr/0003-local-first-llm.md), [React UI](docs/adr/0004-ui-react-nextjs.md), [fixed-window chunking (superseded)](docs/adr/0005-chunking-strategy.md), [encryption at rest](docs/adr/0006-encryption-at-rest.md), [PDF library](docs/adr/0007-pdf-library-pdfpig.md), [structure-aware chunking and embeddings](docs/adr/0008-structure-aware-chunking-and-embeddings.md), [hybrid search](docs/adr/0009-hybrid-search.md), [answers with citations](docs/adr/0010-answers-with-verified-citations.md), [follow-up conversations](docs/adr/0011-follow-up-conversations.md), [evaluation harness](docs/adr/0012-rag-evaluation-harness.md), [OCR and tables](docs/adr/0013-ocr-and-table-extraction.md), [Word files](docs/adr/0014-docx-extraction.md), [privacy modes](docs/adr/0015-privacy-modes-and-cloud-consent.md)

@@ -40,7 +40,8 @@ public sealed record AnswerResponseDto(
     string SearchMode,
     string Model,
     long TookMs,
-    IReadOnlyList<AnswerSourceDto> Sources);
+    IReadOnlyList<AnswerSourceDto> Sources,
+    bool ProcessedLocally);
 
 /// <summary>Server-sent events of <c>POST /api/ask/stream</c>: <c>delta</c>, then <c>done</c>, or <c>error</c>.</summary>
 public abstract record AnswerStreamEvent

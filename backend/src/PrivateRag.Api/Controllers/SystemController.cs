@@ -14,6 +14,7 @@ public sealed class SystemController : ControllerBase
     private readonly IEmbeddingStatusService _embeddingStatusService;
     private readonly IOcrStatusService _ocrStatusService;
     private readonly ChatOptions _chatOptions;
+    private readonly IPrivacyStatusService _privacyStatusService;
     private readonly IChatModel? _chatModel;
 
     public SystemController(
@@ -21,13 +22,15 @@ public sealed class SystemController : ControllerBase
         IEmbeddingStatusService embeddingStatusService,
         IOcrStatusService ocrStatusService,
         ChatOptions chatOptions,
-        IEnumerable<IChatModel> chatModels)
+        IEnumerable<IChatModel> chatModels,
+        IPrivacyStatusService privacyStatusService)
     {
         _databaseStatusService = databaseStatusService;
         _embeddingStatusService = embeddingStatusService;
         _ocrStatusService = ocrStatusService;
         _chatOptions = chatOptions;
         _chatModel = chatModels.SingleOrDefault();
+        _privacyStatusService = privacyStatusService;
     }
 
     [HttpGet("database-status")]
@@ -52,6 +55,15 @@ public sealed class SystemController : ControllerBase
     public async Task<ActionResult<OcrStatusDto>> GetOcrStatus(CancellationToken cancellationToken)
     {
         var result = await _ocrStatusService.GetStatusAsync(cancellationToken);
+        return Ok(result);
+    }
+
+    /// <summary>Privacy mode and whether embedding and answers stay on this machine (ADR-0015).</summary>
+    [HttpGet("privacy-status")]
+    [ProducesResponseType(typeof(PrivacyStatusDto), StatusCodes.Status200OK)]
+    public async Task<ActionResult<PrivacyStatusDto>> GetPrivacyStatus(CancellationToken cancellationToken)
+    {
+        var result = await _privacyStatusService.GetStatusAsync(cancellationToken);
         return Ok(result);
     }
 

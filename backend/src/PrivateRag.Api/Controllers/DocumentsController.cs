@@ -110,6 +110,6 @@ public sealed class DocumentsController : ControllerBase
             ? []
             : request.Tags.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-        return new UploadDocumentOptions(request.DocType, tags, documentDate);
+        return new UploadDocumentOptions(request.DocType, tags, documentDate, request.CloudAllowed);
     }
 }

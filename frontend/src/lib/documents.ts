@@ -45,6 +45,8 @@ export type DocumentSummary = {
   embeddingModel: string | null;
   /** Ingestion warning, e.g. low OCR confidence (ADR-0013). */
   warning: string | null;
+  /** Upload consent to send this document to a cloud embedding provider (ADR-0015). */
+  cloudAllowed: boolean;
 };
 
 export type DocumentPage = {
@@ -93,6 +95,7 @@ export type UploadMetadata = {
   docType: string;
   tags: string;
   documentDate: string;
+  cloudAllowed: boolean;
 };
 
 export function isTransient(status: DocumentStatus): boolean {
@@ -110,6 +113,10 @@ export function uploadDocument(file: File, metadata: UploadMetadata) {
 
   if (metadata.documentDate) {
     form.append("documentDate", metadata.documentDate);
+  }
+
+  if (metadata.cloudAllowed) {
+    form.append("cloudAllowed", "true");
   }
 
   return request<DocumentSummary>("/api/documents", { method: "POST", body: form });

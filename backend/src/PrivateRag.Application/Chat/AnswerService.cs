@@ -3,6 +3,7 @@ namespace PrivateRag.Application.Chat;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text;
+using PrivateRag.Application.Privacy;
 using PrivateRag.Application.Search;
 
 /// <summary>Answers a question from the user's documents with verified citations (ADR-0010).</summary>
@@ -67,7 +68,7 @@ public sealed class AnswerService : IAnswerService
             throw new ChatUnavailableException("The answer model returned an unusable response.", exception);
         }
 
-        return Finish(answer, sources, searchMode, notice, model.ModelId, stopwatch);
+        return Finish(answer, sources, searchMode, notice, model.ModelId, stopwatch, PrivacyPolicy.AnswersAreLocal(_options));
     }
 
     public async IAsyncEnumerable<AnswerStreamEvent> StreamAsync(
@@ -108,7 +109,7 @@ public sealed class AnswerService : IAnswerService
             }
         }
 
-        yield return new AnswerStreamEvent.Done(Finish(answer.ToString(), sources, searchMode, notice, model.ModelId, stopwatch));
+        yield return new AnswerStreamEvent.Done(Finish(answer.ToString(), sources, searchMode, notice, model.ModelId, stopwatch, PrivacyPolicy.AnswersAreLocal(_options)));
     }
 
     /// <summary>Shared by the stateless and the conversation service: question and top limits.</summary>
@@ -164,10 +165,12 @@ public sealed class AnswerService : IAnswerService
         string searchMode,
         string? notice,
         string modelId,
-        Stopwatch stopwatch)
+        Stopwatch stopwatch,
+        bool processedLocally)
     {
         var (text, cited, found) = PromptBuilder.ProcessAnswer(answer, sources);
         stopwatch.Stop();
-        return new AnswerResponseDto(text, found, found ? notice : NoResultsNotice, searchMode, modelId, stopwatch.ElapsedMilliseconds, cited);
+        return new AnswerResponseDto(text, found, found ? notice : NoResultsNotice, searchMode, modelId, stopwatch.ElapsedMilliseconds, cited,
+            processedLocally);
     }
 }

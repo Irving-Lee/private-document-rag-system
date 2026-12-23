@@ -23,6 +23,20 @@ export type EmbeddingStatus = {
   message: string | null;
 };
 
+export type PrivacyStatus = {
+  mode: string;
+  localOnly: boolean;
+  embeddingProvider: string;
+  embeddingModel: string;
+  embeddingEnabled: boolean;
+  embeddingEndpointLocal: boolean;
+  chatModel: string;
+  chatEndpointLocal: boolean;
+  cloudEmbeddingUsed: boolean;
+  documentsWithoutVectors: number;
+  message: string | null;
+};
+
 export function fetchHealth() {
   return requestResult<HealthStatus>("/health");
 }
@@ -33,4 +47,8 @@ export function fetchDatabaseStatus() {
 
 export function fetchEmbeddingStatus() {
   return requestResult<EmbeddingStatus>("/api/system/embedding-status");
+}
+
+export function fetchPrivacyStatus() {
+  return requestResult<PrivacyStatus>("/api/system/privacy-status");
 }

@@ -11,6 +11,8 @@ using PrivateRag.Application.Configuration;
 using PrivateRag.Application.Embeddings;
 using PrivateRag.Application.Ingestion;
 using PrivateRag.Application.SystemStatus;
+using Microsoft.Extensions.Hosting;
+using PrivateRag.Infrastructure.Privacy;
 using PrivateRag.Infrastructure.Chunking;
 using PrivateRag.Infrastructure.Documents;
 using PrivateRag.Infrastructure.Embeddings;
@@ -34,6 +36,8 @@ public static class DependencyInjection
         services.Configure<DocumentStorageOptions>(configuration.GetSection(DocumentStorageOptions.SectionName));
         services.Configure<ChunkingOptions>(configuration.GetSection(ChunkingOptions.SectionName));
         services.Configure<OcrOptions>(configuration.GetSection(OcrOptions.SectionName));
+        services.Configure<PrivacyOptions>(configuration.GetSection(PrivacyOptions.SectionName));
+        services.AddHostedService<PrivacyStartupValidator>();
 
         var connectionString = configuration.GetConnectionString("DefaultConnection");
 
@@ -68,6 +72,7 @@ public static class DependencyInjection
 
         services.AddScoped<IDatabaseStatusService, DatabaseStatusService>();
         services.AddScoped<IOcrStatusService, OcrStatusService>();
+        services.AddScoped<IPrivacyStatusService, PrivacyStatusService>();
         services.AddScoped<IDocumentProcessor, DocumentProcessor>();
         services.AddScoped<IDocumentService, DocumentService>();
         services.AddScoped<IDocumentChunkQueryService, DocumentChunkQueryService>();

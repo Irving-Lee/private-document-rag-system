@@ -285,6 +285,7 @@ public sealed class DocumentService : IDocumentService
         ".txt" => "text/plain",
         ".md" => "text/markdown",
         ".pdf" => "application/pdf",
+        ".docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         ".png" => "image/png",
         ".jpg" or ".jpeg" => "image/jpeg",
         _ => "application/octet-stream"

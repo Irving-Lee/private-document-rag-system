@@ -14,7 +14,7 @@ using UglyToad.PdfPig.Writer;
 /// <summary>Hybrid per-page extraction and table output (ADR-0013). Uses fakes for OCR and rendering.</summary>
 public sealed class HybridExtractorTests : IDisposable
 {
-    private sealed class FakeOcr : IOcrEngine
+    internal sealed class FakeOcr : IOcrEngine
     {
         public int Calls { get; private set; }
 
@@ -41,7 +41,7 @@ public sealed class HybridExtractorTests : IDisposable
             Task.FromResult(new OcrEngineInfo(true, "fake", null));
     }
 
-    private sealed class FakeRenderer : IPdfPageRenderer
+    internal sealed class FakeRenderer : IPdfPageRenderer
     {
         public List<int> Requested { get; } = [];
 

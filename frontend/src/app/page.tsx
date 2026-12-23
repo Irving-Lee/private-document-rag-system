@@ -154,12 +154,13 @@ export default function HomePage() {
 
       <footer className="footer">
         <p className="muted">
-          Vault ingests .txt, .md and text-based .pdf files, extracts text per
-          page, chunks documents and (when enabled) embeds every chunk with a
+          Vault ingests .txt, .md, .pdf, .docx and image files, extracts text per
+          page (scans through local OCR, Word files with their headings and
+          tables), chunks documents and (when enabled) embeds every chunk with a
           local model into pgvector. Search combines meaning and exact words; Chat answers from those
           passages with a local model, follows up on earlier turns and cites
           them, and conversations are stored only in your local database.
-          OCR and authentication are planned for later phases.
+          Authentication is planned for a later phase.
         </p>
       </footer>
     </main>

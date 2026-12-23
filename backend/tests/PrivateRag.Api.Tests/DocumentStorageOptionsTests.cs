@@ -22,8 +22,8 @@ public sealed class DocumentStorageOptionsTests
 
         Assert.NotNull(options);
         Assert.Equal(1024, options.MaxFileSizeBytes);
-        // The binder appends to the defaults (txt, md, pdf, png, jpg, jpeg); duplicates are removed.
-        Assert.Equal([".txt", ".md", ".pdf", ".png", ".jpg", ".jpeg"], options.AllowedExtensions);
+        // The binder appends to the defaults (txt, md, pdf, docx, png, jpg, jpeg); duplicates are removed.
+        Assert.Equal([".txt", ".md", ".pdf", ".docx", ".png", ".jpg", ".jpeg"], options.AllowedExtensions);
     }
 
     [Fact]

@@ -12,9 +12,10 @@ using UglyToad.PdfPig.Content;
 using UglyToad.PdfPig.Exceptions;
 
 /// <summary>
-/// Hybrid per-page extraction (ADR-0013). Text and Markdown files are one page. PDF pages with a
-/// text layer are used as they are; pages with fewer than <c>Ocr:MinTextCharacters</c> characters
-/// are rendered and OCR'd. Images are one OCR page. Line endings are normalised to "\n" everywhere.
+/// Hybrid per-page extraction (ADR-0013). Text and Markdown files are one page. Word files (.docx)
+/// are read by <see cref="DocxTextExtractor"/> (ADR-0014) as one page. PDF pages with a text layer
+/// are used as they are; pages with fewer than <c>Ocr:MinTextCharacters</c> characters are rendered
+/// and OCR'd. Images are one OCR page. Line endings are normalised to "\n" everywhere.
 /// When tables are detected (from word positions), the page text is written in reading order with
 /// each table as a Markdown pipe table, which <see cref="PrivateRag.Application.Chunks.StructureParser"/>
 /// already recognises; pages without tables keep the text layer exactly as before.
@@ -50,6 +51,12 @@ public sealed class DocumentTextExtractor : ITextExtractor
         if (normalizedExtension is ".txt" or ".md")
         {
             return await ExtractTextFileAsync(absoluteFilePath, cancellationToken);
+        }
+
+        if (normalizedExtension == ".docx")
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return [DocxTextExtractor.Extract(absoluteFilePath)];
         }
 
         if (normalizedExtension == ".pdf")

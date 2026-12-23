@@ -158,6 +158,13 @@ public sealed class ConversationAnswerService : IConversationAnswerService
             conversation.Messages.Select(ToChatMessage).ToList(),
             _options.RewriteHistoryMessages,
             _options.MaxHistoryCharacters);
+        // A model outside this machine gets no earlier turns: they may quote Restricted documents (ADR-0015).
+        // Without history the rewriter searches with the question as typed.
+        if (!PrivacyPolicy.AnswersAreLocal(_options))
+        {
+            rewriteHistory = [];
+        }
+
         var previousSearchQuery = conversation.Messages.LastOrDefault(m => m.IsUser) is { } last
             ? last.SearchQuery ?? last.Content
             : null;
@@ -166,7 +173,8 @@ public sealed class ConversationAnswerService : IConversationAnswerService
 
         var searchRequest = new SearchRequest(rewrite.Query, top, request.DocTypes, request.Tags, request.DocumentDateFrom, request.DocumentDateTo);
         var search = await _search.SearchAsync(searchRequest, cancellationToken);
-        var sources = PromptBuilder.SelectContext(search.Results, _options.MaxContextCharacters);
+        var (results, notice) = AnswerService.ApplyRestrictedPolicy(search.Results, search.Notice, _options);
+        var sources = PromptBuilder.SelectContext(results, _options.MaxContextCharacters);
 
         var messages = new List<ChatMessage> { ChatMessage.System(PromptBuilder.SystemPrompt) };
         messages.AddRange(history);
@@ -175,7 +183,7 @@ public sealed class ConversationAnswerService : IConversationAnswerService
             : ChatMessage.User(PromptBuilder.BuildUserMessage(question, sources)));
 
         return new Turn(conversation, model, rewrite, question, searchRequest, search.Mode,
-            sources.Count == 0 ? AnswerService.NoResultsNotice : search.Notice, sources, messages);
+            sources.Count == 0 ? notice ?? AnswerService.NoResultsNotice : notice, sources, messages);
     }
 
     private async Task<ConversationAnswerDto> CompleteAsync(Turn turn, string rawAnswer, Stopwatch stopwatch, CancellationToken cancellationToken)

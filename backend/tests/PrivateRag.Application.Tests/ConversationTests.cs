@@ -290,6 +290,47 @@ public sealed class ConversationAnswerServiceTests
     }
 
     [Fact]
+    public async Task Remote_model_gets_no_history_no_rewrite_history_and_no_restricted_sources()
+    {
+        _search.Response = new SearchResponseDto("hybrid", null, 2,
+            [PromptBuilderTests.Result("letter.md", "The cardiologist advises no heavy lifting.", "Examination", 1, "Medical"), Lease()]);
+        _model.Answer = prompt => prompt[1].Content.Contains("Sources: none") ? PromptBuilder.NotFoundAnswer : "Rent is due on the first [1].";
+        var service = Create(o => o.Endpoint = "http://10.0.0.5:11434");
+        var conversation = await _store.CreateAsync("New conversation");
+
+        await service.AskAsync(conversation.Id, new AnswerRequest("What is the monthly rent?"));
+        var second = await service.AskAsync(conversation.Id, new AnswerRequest("And when is it due?"));
+
+        Assert.False(second.ProcessedLocally);
+        Assert.Equal(PrivateRag.Application.Privacy.PrivacyPolicy.RestrictedSourcesNotice, second.Notice);
+        Assert.Equal("lease.md", Assert.Single(second.Answer.Sources).DocumentName);
+        Assert.Empty(_rewriter.Calls[1].History);
+        Assert.Equal("And when is it due?", _search.Requests.Last().Query);
+
+        // Earlier turns answered remotely never cited restricted sources, so the history carries none;
+        // the restricted passage is in no prompt at all.
+        Assert.Equal(4, _model.Calls[^1].Count);
+        Assert.All(_model.Calls, call => Assert.DoesNotContain("cardiologist", string.Concat(call.Select(m => m.Content))));
+    }
+
+    [Fact]
+    public async Task Remote_model_is_not_called_when_only_restricted_documents_match()
+    {
+        _search.Response = new SearchResponseDto("hybrid", null, 1,
+            [PromptBuilderTests.Result("letter.md", "The cardiologist advises no heavy lifting.", "Examination", 1, "Medical")]);
+        var service = Create(o => o.Endpoint = "https://llm.example.com");
+        var conversation = await _store.CreateAsync("New conversation");
+
+        var result = await service.AskAsync(conversation.Id, new AnswerRequest("What did the cardiologist advise?"));
+
+        Assert.False(result.Answer.Found);
+        Assert.Empty(result.Answer.Sources);
+        Assert.Equal(PromptBuilder.NotFoundAnswer, result.Answer.Content);
+        Assert.Equal(0, _model.CallCount);
+        Assert.Equal(2, conversation.Messages.Count);
+    }
+
+    [Fact]
     public async Task Rewriter_history_is_bounded()
     {
         _search.Response = new SearchResponseDto("hybrid", null, 1, [Lease()]);

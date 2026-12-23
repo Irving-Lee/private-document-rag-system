@@ -49,8 +49,8 @@ public sealed class ChatOptionsTests
 
 public sealed class PromptBuilderTests
 {
-    internal static SearchResultItemDto Result(string name, string text, string? section = "Lease Agreement › Clause 4", int page = 2) =>
-        new(Guid.NewGuid(), Guid.NewGuid(), name, "Lease", ["rent"], new DateOnly(2024, 1, 1), 0, page, page, section,
+    internal static SearchResultItemDto Result(string name, string text, string? section = "Lease Agreement › Clause 4", int page = 2, string docType = "Lease") =>
+        new(Guid.NewGuid(), Guid.NewGuid(), name, docType, ["rent"], new DateOnly(2024, 1, 1), 0, page, page, section,
             text, text[..Math.Min(text.Length, 60)], "hybrid", 0.9, 1, null, 0.1, 0.8);
 
     [Fact]
@@ -299,6 +299,68 @@ public sealed class AnswerServiceTests
 
         Assert.False(Assert.IsType<AnswerStreamEvent.Done>(Assert.Single(events)).Response.Found);
         Assert.Equal(0, _model.CallCount);
+    }
+
+    private static SearchResultItemDto Medical() =>
+        PromptBuilderTests.Result("letter.md", "The cardiologist advises no heavy lifting.", "Examination", 1, "Medical");
+
+    [Fact]
+    public async Task Remote_answer_model_gets_no_restricted_sources_and_says_so()
+    {
+        var search = new FakeSearchService { Response = new SearchResponseDto("hybrid", null, 2, [Medical(), Lease()]) };
+        _model.Answer = _ => "The rent is 2,400 dollars [1].";
+        var service = new AnswerService(search, [_model], new ChatOptions { Enabled = true, Endpoint = "http://10.0.0.5:11434" });
+
+        var response = await service.AskAsync(new AnswerRequest("What are my restrictions and the rent?"));
+
+        Assert.True(response.Found);
+        Assert.False(response.ProcessedLocally);
+        Assert.Equal("lease.md", Assert.Single(response.Sources).DocumentName);
+        Assert.Equal(PrivateRag.Application.Privacy.PrivacyPolicy.RestrictedSourcesNotice, response.Notice);
+        var prompt = _model.Calls.Single()[1].Content;
+        Assert.DoesNotContain("cardiologist", prompt);
+        Assert.Contains("<<<SOURCE 1>>>\nClause 4 Rent", prompt);
+        Assert.Equal(1, _model.Calls.Single()[1].Content.Split("<<<SOURCE").Length - 1);
+    }
+
+    [Fact]
+    public async Task Remote_answer_model_is_not_called_when_only_restricted_documents_match()
+    {
+        var search = new FakeSearchService { Response = new SearchResponseDto("hybrid", null, 1, [Medical()]) };
+        var service = new AnswerService(search, [_model], new ChatOptions { Enabled = true, Endpoint = "https://llm.example.com" });
+
+        var response = await service.AskAsync(new AnswerRequest("What did the cardiologist advise?"));
+
+        Assert.False(response.Found);
+        Assert.Empty(response.Sources);
+        Assert.Equal(PromptBuilder.NotFoundAnswer, response.Answer);
+        Assert.Equal(PrivateRag.Application.Privacy.PrivacyPolicy.RestrictedSourcesNotice, response.Notice);
+        Assert.Equal(0, _model.CallCount);
+
+        // The stream does not call the model either.
+        var events = new List<AnswerStreamEvent>();
+        await foreach (var streamEvent in service.StreamAsync(new AnswerRequest("What did the cardiologist advise?")))
+        {
+            events.Add(streamEvent);
+        }
+
+        Assert.False(Assert.IsType<AnswerStreamEvent.Done>(Assert.Single(events)).Response.Found);
+        Assert.Equal(0, _model.CallCount);
+    }
+
+    [Fact]
+    public async Task Local_answer_model_keeps_restricted_sources()
+    {
+        var search = new FakeSearchService { Response = new SearchResponseDto("hybrid", null, 2, [Medical(), Lease()]) };
+        _model.Answer = _ => "No heavy lifting [1]. Rent 2,400 [2].";
+        var service = new AnswerService(search, [_model], new ChatOptions { Enabled = true });
+
+        var response = await service.AskAsync(new AnswerRequest("What are my restrictions and the rent?"));
+
+        Assert.True(response.ProcessedLocally);
+        Assert.Equal(2, response.Sources.Count);
+        Assert.Null(response.Notice);
+        Assert.Contains("cardiologist", _model.Calls.Single()[1].Content);
     }
 
     private sealed class FakeSearchService : ISearchService

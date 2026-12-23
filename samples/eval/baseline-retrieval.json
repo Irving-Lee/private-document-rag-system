@@ -3,17 +3,17 @@
   "Mode": "retrieval-only",
   "EmbeddingModel": "bge-m3",
   "ChatModel": "qwen2.5:7b-instruct",
-  "Items": 89,
+  "Items": 92,
   "Tolerances": {
     "Retrieval": 0.05,
     "Answer": 0.03
   },
   "Metrics": {
-    "recallAt1": 0.881578947368421,
-    "recallAt3": 0.9868421052631579,
+    "recallAt1": 0.8461538461538461,
+    "recallAt3": 0.9871794871794872,
     "recallAt8": 1,
-    "mrr": 0.9346491228070175,
-    "searchP50Ms": 385,
-    "searchP95Ms": 518
+    "mrr": 0.9085470085470086,
+    "searchP50Ms": 360,
+    "searchP95Ms": 526
   }
 }

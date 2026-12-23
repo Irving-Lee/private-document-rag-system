@@ -248,5 +248,6 @@ The UI (`frontend/src`) is a single dashboard page composed of `ChatSection`, `S
 | Tables | Layout-based detection per page into Markdown pipe tables, kept in one chunk ([ADR-0013](adr/0013-ocr-and-table-extraction.md)) | Tables spanning page breaks are kept as separate tables; no multi-page stitching |
 | Word files | `.docx` read with DocumentFormat.OpenXml; headings, lists and tables kept as Markdown ([ADR-0014](adr/0014-docx-extraction.md)) | Embedded images, footnotes, text boxes and old `.doc` files are not read |
 | Encryption | Plaintext on disk and in the database | Envelope encryption for files ([ADR-0006](adr/0006-encryption-at-rest.md)) |
+| Prompt injection | Invisible format characters stripped at ingestion (with a warning); system prompt rule 7 marks source text as untrusted data and each source is wrapped in `<<<SOURCE n>>>` delimiters; no tools, citations verified, plain-text answers ([docs/phase-10.md](phase-10.md#prompt-injection-hardening-10c)); 3 `injection` golden-set items | An output classifier or a larger model; documents ingested before the change keep their hidden characters until re-ingested |
 | Auth | Single local user, no auth | Local accounts if the app is ever exposed beyond localhost |
 | Queue durability | In-memory; restart resumes transient docs | Outbox table if several API instances are ever needed |

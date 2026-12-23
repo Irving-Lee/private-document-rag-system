@@ -154,6 +154,23 @@ public sealed class DocumentProcessor : IDocumentProcessor
 
             var pages = await ExtractStoredFileAsync(document, cancellationToken);
 
+            // Invisible format characters (zero-width, bidi overrides, BOM) are dropped before the
+            // text is stored, chunked and embedded, so they cannot hide instructions from the reader.
+            var hiddenRemoved = 0;
+            pages = pages
+                .Select(page =>
+                {
+                    var (text, removed) = HiddenText.Strip(page.Text);
+                    hiddenRemoved += removed;
+                    return removed == 0 ? page : page with { Text = text };
+                })
+                .ToList();
+            if (hiddenRemoved > 0)
+            {
+                _logger.LogInformation(
+                    "Removed {HiddenCharacters} hidden formatting characters from document {DocumentId}", hiddenRemoved, document.Id);
+            }
+
             foreach (var page in pages)
             {
                 // Keys are client-generated, so entities added through a navigation
@@ -171,7 +188,11 @@ public sealed class DocumentProcessor : IDocumentProcessor
             }
 
             // Low OCR confidence is a warning, not a failure (ADR-0013, D6).
-            document.SetWarning(OcrWarning.Build(pages, _ocrOptions.LowConfidenceThreshold), DateTimeOffset.UtcNow);
+            document.SetWarning(
+                HiddenText.Combine(
+                    OcrWarning.Build(pages, _ocrOptions.LowConfidenceThreshold),
+                    hiddenRemoved > 0 ? HiddenText.BuildWarning(hiddenRemoved) : null),
+                DateTimeOffset.UtcNow);
 
             document.StartChunking(DateTimeOffset.UtcNow);
             BuildChunks(document, pages);

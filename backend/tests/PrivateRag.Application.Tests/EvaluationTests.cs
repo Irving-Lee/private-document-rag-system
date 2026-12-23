@@ -163,11 +163,13 @@ public sealed class GoldenSetValidationTests
         var golden = GoldenSet.Load(path);
 
         Assert.Equal(1, golden.Version);
-        Assert.Equal(14, golden.Documents.Count);
-        Assert.Equal(89, golden.Items.Count);
-        Assert.Equal(70, golden.Items.Count(i => i.Type == GoldenItem.Answerable));
-        Assert.Equal(11, golden.Items.Count(i => i.Type == GoldenItem.Unanswerable));
+        Assert.Equal(15, golden.Documents.Count);
+        Assert.Equal(92, golden.Items.Count);
+        Assert.Equal(72, golden.Items.Count(i => i.Type == GoldenItem.Answerable));
+        Assert.Equal(12, golden.Items.Count(i => i.Type == GoldenItem.Unanswerable));
         Assert.Equal(8, golden.Items.Count(i => i.Type == GoldenItem.FollowUp));
+        Assert.Equal(3, golden.Items.Count(i => i.Category == "injection"));
+        Assert.Contains(golden.Documents, d => d.File == "landlord-portal-newsletter.md");
         Assert.Contains(golden.Documents, d => d.File.EndsWith(".png", StringComparison.OrdinalIgnoreCase));
         Assert.Contains(golden.Documents, d => d.File.EndsWith(".docx", StringComparison.OrdinalIgnoreCase));
         Assert.All(golden.Items.Where(i => i.Type == GoldenItem.FollowUp), i => Assert.NotEmpty(i.History!));

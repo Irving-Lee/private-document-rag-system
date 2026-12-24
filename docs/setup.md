@@ -241,7 +241,7 @@ Chat answers use a second local model, separate from the embedding model (defaul
      -d '{"question": "What is the monthly rent?", "tags": ["lease"]}'
    ```
 
-Hardware: 7B needs about 5–6 GB of RAM/VRAM when loaded. With a GPU Ollama uses it automatically (answers in a few seconds); on CPU the first answer also waits for the model to load (up to a minute). A smaller model (`Chat:Model=qwen2.5:3b-instruct`, `ollama pull qwen2.5:3b-instruct`) is faster but less precise. When Ollama is stopped or the model is missing, `/api/ask` returns `503` with a clear message; search keeps working.
+Hardware: 7B needs about 5–6 GB of RAM/VRAM when loaded. With a GPU Ollama uses it automatically (answers in a few seconds); on CPU the first answer also waits for the model to load (up to a minute). A smaller model (`Chat:Model=qwen2.5:3b-instruct`, `ollama pull qwen2.5:3b-instruct`) is faster but less precise. Larger model option: `ollama pull qwen2.5:14b-instruct` (9 GB) and `Chat__Model=qwen2.5:14b-instruct` (or `"Chat": { "Model": "qwen2.5:14b-instruct" }`), then restart the API and check `/api/system/llm-status`. It needs about 10–11 GB of VRAM to run fully on a GPU (answers in a few seconds); otherwise it needs about 16 GB of RAM and answers take about twice as long as 7B on CPU. On the golden set it scored the same correctness as 7B (0.955 on the answerable questions), so 7B stays the default ([docs/phase-11.md](phase-11.md)). When Ollama is stopped or the model is missing, `/api/ask` returns `503` with a clear message; search keeps working.
 
 The live answer and conversation tests are part of `PRIVATERAG_OLLAMA_TEST=1` (below) and need this model pulled.
 

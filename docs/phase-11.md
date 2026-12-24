@@ -62,3 +62,34 @@ Run 2026-12-24 with `Chat__Model=qwen2.5:14b-instruct` (9.0 GB, CPU only), `--ty
 Per item: 14B answered `hb-password` and `fiber-end` correctly and without the extra "month to month" claim; the judge flagged `emp-noncompete` under 14B even though the answer ("6 months after the contract ends, for direct competitors") matches the contract (judge variance). Both models refused the same 6 answerable questions (`home-empty`, `car-excess`, `car-abroad`, `car-discount`, `stream-rights`, `table-travel-excess`) even though the expected passage ranked first.
 
 Decision: a larger model does not raise accuracy on this corpus; the shared failure is the prompt's strict refusal rule, which step 1 targets. qwen2.5:7b-instruct stays the default; qwen2.5:14b-instruct is documented as the accuracy option (it nearly doubles answer latency on CPU without a GPU).
+
+## Step 1: Answer-prompt tuning
+
+### What the checks showed
+
+Reproducing `car-excess` by hand against the sandbox Ollama showed the model answering "The excess for collision and damage claims is 400 euro [1]" when the damage-excess passage was the only source, and refusing when the glass-coverage passage ("covered without paying the excess") was also given: "The sources provided discuss the excess for collision and damage claims [1] and glass coverage [2], but do not specify the excess for car damage in general." Both 7B and 14B refused the same six questions, so the cause was the shared instructions, not model size. Repeat checks with temperature 0.2 also flipped between answers and refusals, so single runs are not reliable evidence.
+
+Changes in `PromptBuilder.SystemPrompt` (judge unchanged, so scores stay comparable):
+
+- Rule 3 now says to answer when a source states or directly implies the answer, even if worded differently; when sources cover different cases, answer for the case the question asks about; and to add no amounts, dates, conditions or clauses the question did not ask for.
+- Rule 4 keeps the exact not-found sentence for when no source answers.
+- The prompt ends with a short worked example of the glass-cover situation. The untrusted-source rule moved from 7 to 8; tests and docs updated.
+- Unit tests: `System_prompt_asks_for_an_answer_only_when_a_source_states_or_implies_it`, `System_prompt_ends_with_a_worked_example_that_answers_despite_a_second_case`; 370 Application tests pass.
+- Rejected after checks: retrying with the top 3 sources when the model says "not found" (fixed 1 of 4 refused questions, kept all 4 unanswerable questions refused).
+
+### Results (full 92 items, qwen2.5:7b-instruct)
+
+The sandbox's 2-hour process limit stopped one continuous full run at item 85, so the re-run ran per category (`--category`); the combined metrics use the same formulas as `EvaluationReport.Compute`, and retrieval is identical to step 0.
+
+| Metric | Step 0 | Step 1 | Change |
+|---|---|---|---|
+| Answer correctness | 0.946 (70 of 74 judged) | 0.961 (73 of 76 judged) | +0.015 |
+| Faithfulness | 0.932 (69 of 74) | 0.947 (72 of 76) | +0.015 |
+| Required-facts accuracy | 0.937 (74 of 79) | 0.962 (76 of 79) | +0.025 |
+| Refusal accuracy | 1.000 (12 of 12) | 1.000 (12 of 12) | – |
+| Follow-up rewrite accuracy | 1.000 | 1.000 | – |
+| Recall@1 / @3 / @8, MRR | 0.900 / 0.988 / 1.000, 0.942 | identical | – |
+
+Item changes: `car-excess` and `table-travel-excess` are now answered (they were refused); `lease-rent`, `emp-vacation`, `fiber-end` and `hb-password` are now judged correct and faithful. Two items regressed with the judge's "extra claim" reason: `emp-noncompete` (adds confidentiality) and `home-water-excess` (adds appliance age). Still refused although the passage ranks first: `car-discount`, `home-empty` (needs the "two months = more than 60 days" inference), `stream-rights`, and `car-abroad` (unscored). Checks of the same questions outside the harness flipped between answers and refusals, so part of this is model variance at temperature 0.2.
+
+Answer latency p50 rose to 89 s from 49 s in these category runs; each run reloads the model for ingestion, answers and the judge on the shared sandbox CPU. Search and rewrite metrics are unchanged.

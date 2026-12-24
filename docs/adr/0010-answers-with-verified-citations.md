@@ -16,6 +16,8 @@ The system is single-user, local-first (ADR-0003): document text must not leave 
 
 Ollama is already the default for embeddings (bge-m3), so there is one local runtime. Qwen2.5 7B instruct is strong at English document questions and runs on a 16 GB machine (CPU is slow but workable; about 15–30 tokens/s on a recent laptop CPU). `Chat:Model` and `Chat:Endpoint` allow any other Ollama model. Gemini stays an embedding option only; a cloud answer model is out of scope because the prompt contains private document text.
 
+Amendment (Phase 11): 7B stays the default. On the same 72 answerable golden-set questions, `qwen2.5:14b-instruct` scored the same correctness (0.955) and required-facts accuracy, refused the same questions, and took about twice as long per answer on CPU (p50 91 s against 49 s in the loaded sandbox), so it is documented as the accuracy option in [docs/setup.md](../setup.md) instead of becoming the default. Accuracy was raised with prompt rules instead (answer when a source states or implies the answer, answer for the case asked about, no unrequested detail; see [docs/phase-11.md](../phase-11.md)).
+
 ### D2 – Retrieval-augmented answering over Phase 5 search
 
 `POST /api/ask` takes the question plus the same optional filters as search (`top`, `docTypes`, `tags`, `documentDateFrom/To`). `AnswerService` runs hybrid search, takes the top `Chat:ContextTop` (8) results, numbers them and fills a character budget (`Chat:MaxContextCharacters`, 12 000). This keeps the prompt inside a 7B model's usable context and keeps answers fast on CPU. No new index and no new storage.

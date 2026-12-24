@@ -22,7 +22,7 @@ A local-first system for ingesting private documents (leases, policies, contract
 | 10b | Privacy hardening: AES-256-GCM encryption of stored files with key rotation, FR-8 query audit log, FR-7 complete deletion, storage check ([ADR-0006](docs/adr/0006-encryption-at-rest.md), [phase notes](docs/phase-10.md)) | Done |
 | 10c | Prompt-injection hardening: hidden Unicode characters stripped at ingestion with a warning, system-prompt rule that source text is untrusted data, sources wrapped in delimiters, 3 `injection` golden-set items (15 documents, 92 items) ([phase notes](docs/phase-10.md#prompt-injection-hardening-10c)) | Done |
 | 10d | Restricted documents (Medical, Tax) are never sent to a non-local answer model; decrypted temp files are user-only (0600) on Unix ([ADR-0015](docs/adr/0015-privacy-modes-and-cloud-consent.md), [phase notes](docs/phase-10.md#restricted-documents-and-a-remote-answer-model-10d)) | Done |
-| 11 | Accuracy phase: full 92-item baseline, answer-prompt tuning, larger local model option ([phase notes](docs/phase-11.md)) | In progress (step 0 done) |
+| 11 | Accuracy phase: full 92-item baseline, answer-prompt tuning (correctness 0.961, faithfulness 0.947; 370 Application tests), qwen2.5:14b documented as the accuracy option ([phase notes](docs/phase-11.md)) | Done |
 
 ## Stack
 

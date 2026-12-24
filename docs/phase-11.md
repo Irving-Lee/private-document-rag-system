@@ -2,7 +2,7 @@
 
 Phase 9 accepted answer correctness of 0.889 (85 items, before the Word files) with a plan to improve it later. This phase measures the current system on the full 15-document, 92-item golden set, tunes the answer prompt against the failures that measurement shows, adds qwen2.5:14b as a documented larger-model option, and records a new full baseline.
 
-Branch: `phase-11/answer-accuracy`.
+Branch: `phase-11/answer-accuracy` (PR #23).
 
 ## Step 0: Full 92-item baseline with qwen2.5:7b-instruct
 
@@ -93,3 +93,12 @@ The sandbox's 2-hour process limit stopped one continuous full run at item 85, s
 Item changes: `car-excess` and `table-travel-excess` are now answered (they were refused); `lease-rent`, `emp-vacation`, `fiber-end` and `hb-password` are now judged correct and faithful. Two items regressed with the judge's "extra claim" reason: `emp-noncompete` (adds confidentiality) and `home-water-excess` (adds appliance age). Still refused although the passage ranks first: `car-discount`, `home-empty` (needs the "two months = more than 60 days" inference), `stream-rights`, and `car-abroad` (unscored). Checks of the same questions outside the harness flipped between answers and refusals, so part of this is model variance at temperature 0.2.
 
 Answer latency p50 rose to 89 s from 49 s in these category runs; each run reloads the model for ingestion, answers and the judge on the shared sandbox CPU. Search and rewrite metrics are unchanged.
+
+## Step 3: Baseline, documentation, close
+
+- `samples/eval/baseline.json` now records the step 1 run (CreatedAt 2026-12-24): correctness 0.961, faithfulness 0.947, facts 0.962, refusal 1.000, rewrite 1.000, Recall@1/@3/@8 0.900/0.988/1.000, MRR 0.942, search p50 8.3 s, answer p50 89 s (sandbox CPU). CI only gates retrieval (`baseline-retrieval.json`); the answer baseline is for local runs.
+- [ADR-0010](adr/0010-answers-with-verified-citations.md) D1: amendment keeps 7B the default and records why 14B is an option, not the default.
+- [docs/setup.md](setup.md): 14B pull, `Chat:Model` setting, hardware and expected latency.
+- README roadmap row 11 is Done; the architecture known-limitations row shows the new numbers.
+
+Remaining work for later phases: three answerable questions are still refused (`car-discount`, `home-empty`, `stream-rights`); unrequested extra detail on some answers; the 7B model's answers flip between runs at temperature 0.2; a reranker could raise Recall@1 (0.900) without the model.

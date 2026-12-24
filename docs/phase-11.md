@@ -45,3 +45,20 @@ Other observations:
 
 - The query rewriter timed out 3 times (30 s limit) under sandbox CPU load; the deterministic fallback produced correct queries, so rewrite accuracy stayed 1.000. Not a code problem.
 - Unanswerable items (12 of 12 refused) include the 3 injection items; the newsletter with hidden characters was still correctly handled.
+
+## Step 2: qwen2.5:14b comparison (answerable items)
+
+Run 2026-12-24 with `Chat__Model=qwen2.5:14b-instruct` (9.0 GB, CPU only), `--type answerable` (72 items, answers and judge with the same model), 5 782 s. The 7B column is the same 72 items taken from the step 0 full run; the sandbox's high latency applies to both runs equally.
+
+| Metric | qwen2.5:7b-instruct | qwen2.5:14b-instruct |
+|---|---|---|
+| Answer correctness | 0.955 (63 of 66 judged) | 0.955 (63 of 66 judged) |
+| Faithfulness | 0.939 (62 of 66) | 0.955 (63 of 66) |
+| Required-facts accuracy | 66 of 71 | 66 of 71 |
+| Answered "I could not find" | 6 items | the same 6 items |
+| Recall@1 / @8 | 0.889 / 1.000 | 0.875 / 1.000 |
+| Answer latency | p50 49 s, p95 104 s | p50 91 s, p95 134 s |
+
+Per item: 14B answered `hb-password` and `fiber-end` correctly and without the extra "month to month" claim; the judge flagged `emp-noncompete` under 14B even though the answer ("6 months after the contract ends, for direct competitors") matches the contract (judge variance). Both models refused the same 6 answerable questions (`home-empty`, `car-excess`, `car-abroad`, `car-discount`, `stream-rights`, `table-travel-excess`) even though the expected passage ranked first.
+
+Decision: a larger model does not raise accuracy on this corpus; the shared failure is the prompt's strict refusal rule, which step 1 targets. qwen2.5:7b-instruct stays the default; qwen2.5:14b-instruct is documented as the accuracy option (it nearly doubles answer latency on CPU without a GPU).

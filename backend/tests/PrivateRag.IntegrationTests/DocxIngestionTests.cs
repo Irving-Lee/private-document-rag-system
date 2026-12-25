@@ -95,7 +95,7 @@ public sealed class DocxIngestionTests
     }
 
     [Fact]
-    public async Task Broken_Docx_FailsWithClearMessageAndIsKept()
+    public async Task Broken_Docx_IsQuarantinedWithClearMessageAndIsKept()
     {
         if (!_fixture.Available)
         {
@@ -107,9 +107,9 @@ public sealed class DocxIngestionTests
         Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
         var id = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
 
-        var document = await TestApi.WaitForStatusAsync(client, id, "Failed");
-        var message = document.GetProperty("errorMessage").GetString();
-        Assert.Contains("not a real Word document", message);
+        var document = await TestApi.WaitForStatusAsync(client, id, "Quarantined");
+        var message = document.GetProperty("quarantineReason").GetString();
+        Assert.Contains("could not be read", message);
 
         var content = await client.GetFromJsonAsync<JsonElement>($"/api/documents/{id}/content");
         Assert.Equal(0, content.GetProperty("pages").GetArrayLength());

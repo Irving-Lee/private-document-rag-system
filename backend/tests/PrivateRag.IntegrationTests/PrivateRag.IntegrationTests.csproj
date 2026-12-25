@@ -25,6 +25,8 @@
     <None Include="..\..\..\samples\eval\docs\scanned-rent-notice.pdf" Link="TestData\scanned-rent-notice.pdf" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\..\samples\eval\docs\premium-table.pdf" Link="TestData\premium-table.pdf" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\..\samples\eval\docs\fleet-table.png" Link="TestData\fleet-table.png" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Phase 13: a password-protected PDF (pypdf, RC4-128, password "secret-password", synthetic content). -->
+    <None Include="Fixtures\locked-rent-notice.pdf" Link="TestData\locked-rent-notice.pdf" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

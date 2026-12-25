@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import ApiTokenField from "@/components/ApiTokenField";
 import ChatSection from "@/components/ChatSection";
 import DocumentsSection from "@/components/DocumentsSection";
 import SearchSection from "@/components/SearchSection";
@@ -84,6 +85,7 @@ export default function HomePage() {
           A private, self-hosted platform for document ingestion and retrieval.
           Search your own files by meaning and exact words.
         </p>
+        <ApiTokenField />
       </header>
 
       <section className="grid">

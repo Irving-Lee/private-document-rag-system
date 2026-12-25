@@ -1,4 +1,4 @@
-import { API_BASE_URL, ApiError, request } from "./apiClient";
+import { API_BASE_URL, ApiError, authHeaders, request } from "./apiClient";
 import type { SearchMode } from "./search";
 
 export type AnswerSource = {
@@ -84,7 +84,7 @@ export async function streamAsk(body: AskRequest, handlers: StreamHandlers, sign
   try {
     response = await fetch(`${API_BASE_URL}/api/ask/stream`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+      headers: { ...authHeaders(), "Content-Type": "application/json", Accept: "text/event-stream" },
       body: JSON.stringify(body),
       cache: "no-store",
       signal,

@@ -1,4 +1,4 @@
-import { API_BASE_URL, ApiError, request } from "./apiClient";
+import { API_BASE_URL, ApiError, authHeaders, request } from "./apiClient";
 import type { AnswerConfidence, AnswerSource } from "./ask";
 
 export type ConversationSummary = {
@@ -62,7 +62,7 @@ export function getConversation(id: string) {
 }
 
 export async function createConversation(): Promise<ConversationSummary> {
-  const response = await fetch(`${API_BASE_URL}/api/conversations`, { method: "POST", cache: "no-store" }).catch(() => {
+  const response = await fetch(`${API_BASE_URL}/api/conversations`, { method: "POST", cache: "no-store", headers: authHeaders() }).catch(() => {
     throw new ApiError(0, "Backend unreachable. Is the API running on port 5000?");
   });
   if (!response.ok) {
@@ -72,7 +72,7 @@ export async function createConversation(): Promise<ConversationSummary> {
 }
 
 export async function deleteConversation(id: string): Promise<void> {
-  const response = await fetch(`${API_BASE_URL}/api/conversations/${id}`, { method: "DELETE", cache: "no-store" }).catch(() => {
+  const response = await fetch(`${API_BASE_URL}/api/conversations/${id}`, { method: "DELETE", cache: "no-store", headers: authHeaders() }).catch(() => {
     throw new ApiError(0, "Backend unreachable. Is the API running on port 5000?");
   });
   if (!response.ok && response.status !== 404) {
@@ -105,7 +105,7 @@ export async function streamTurn(conversationId: string, body: ChatTurnRequest, 
   try {
     response = await fetch(`${API_BASE_URL}/api/conversations/${conversationId}/stream`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+      headers: { ...authHeaders(), "Content-Type": "application/json", Accept: "text/event-stream" },
       body: JSON.stringify(body),
       cache: "no-store",
       signal,

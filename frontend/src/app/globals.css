@@ -897,3 +897,25 @@ p.document-warning.compact {
 .confidence-low {
   color: #b42318;
 }
+
+.api-token {
+  margin-top: 8px;
+  font-size: 0.9rem;
+}
+
+.api-token summary {
+  cursor: pointer;
+}
+
+.api-token-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  max-width: 40rem;
+}
+
+.api-token-form label {
+  flex-basis: 100%;
+}

@@ -80,6 +80,16 @@ public sealed class DocumentService : IDocumentService
         }
 
         var id = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+
+        // Vault §5.2 (ADR-0018): a different file with the same name is a new version; the
+        // previous one is deactivated (superseded) in the same transaction, so it is never searched.
+        var sameName = await _db.Documents
+            .Where(document => document.OriginalFileName.ToLower() == safeOriginalFileName.ToLower() &&
+                               document.Status != DocumentStatus.Superseded)
+            .ToListAsync(cancellationToken);
+        var version = sameName.Count == 0 ? 1 : sameName.Max(document => document.Version) + 1;
+
         var storedFileName = $"{id:N}{extension}";
         buffer.Position = 0;
         await _fileStorage.SaveAsync(storedFileName, buffer, cancellationToken);
@@ -95,8 +105,14 @@ public sealed class DocumentService : IDocumentService
             docType,
             tags,
             options.DocumentDate,
-            DateTimeOffset.UtcNow,
-            options.CloudAllowed);
+            now,
+            options.CloudAllowed,
+            version);
+
+        foreach (var older in sameName)
+        {
+            older.MarkSuperseded(id, now);
+        }
 
         _db.Documents.Add(document);
 
@@ -122,6 +138,15 @@ public sealed class DocumentService : IDocumentService
         {
             _fileStorage.Delete(storedFileName);
             throw;
+        }
+
+        if (sameName.Count > 0)
+        {
+            _logger.LogInformation(
+                "Upload: document {DocumentId} is version {Version}; superseded {Count} earlier version(s)",
+                document.Id,
+                version,
+                sameName.Count);
         }
 
         await _ingestionQueue.EnqueueAsync(document.Id, cancellationToken);
@@ -343,7 +368,9 @@ public sealed class DocumentService : IDocumentService
         document.EmbeddedChunkCount,
         document.EmbeddingModelId,
         document.Warning,
-        document.CloudAllowed);
+        document.CloudAllowed,
+        document.Version,
+        document.SupersededById);
 
     private static string ResolveContentType(string extension) => extension switch
     {

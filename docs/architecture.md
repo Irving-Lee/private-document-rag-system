@@ -42,8 +42,9 @@ All projects share `Directory.Build.props` (net11.0, nullable enabled, warnings 
 | `Ready` | Pages, chunks and (if embedding is enabled) one vector per chunk persisted | no |
 | `Failed` | Extraction or processing error; `errorMessage` set; reindex allowed | no |
 | `Quarantined` | Content that must not be processed (e.g. encrypted PDF); `quarantineReason` set | no |
+| `Superseded` | A newer upload with the same file name replaced this one; `supersededById` set; never searched (ADR-0018) | no |
 
-Transitions enforced by `Document`: `Uploaded → Extracting → Chunking → Embedding → Ready` (embedding disabled: `Chunking → Ready`), `Ready|Failed → Uploaded` (reindex), `Uploaded` resume at startup, and `→ Failed|Quarantined` from any transient status. `Ready` from `Embedding` requires `embeddedChunkCount == chunkCount` and records the embedding model.
+Transitions enforced by `Document`: `Uploaded → Extracting → Chunking → Embedding → Ready` (embedding disabled: `Chunking → Ready`), `Ready|Failed → Uploaded` (reindex), `Uploaded` resume at startup, `→ Failed|Quarantined` from any transient status, and `→ Superseded` from any status when a newer version of the same file name is uploaded. `Ready` from `Embedding` requires `embeddedChunkCount == chunkCount` and records the embedding model.
 
 ## 4. Ingestion pipeline
 
@@ -250,6 +251,10 @@ The UI (`frontend/src`) is a single dashboard page composed of `ChatSection`, `S
 | Encryption | Plaintext on disk and in the database | Envelope encryption for files ([ADR-0006](adr/0006-encryption-at-rest.md)) |
 | API access | Local API token (`Auth:ApiToken`, `Authorization: Bearer` or `X-Api-Token`, SHA-256 + fixed-time comparison, 401 ProblemDetails, health checks open), API bound to localhost with `AllowedHosts=localhost` and CORS limited to the UI ([ADR-0017](adr/0017-api-token-and-quarantine.md)) | OIDC is not implemented; with no token configured any local process can call the API |
 | Unreadable files | Password-protected or damaged PDF/Word files end `Quarantined` (terminal, reason shown, reindex refused with 409) ([ADR-0017](adr/0017-api-token-and-quarantine.md)) | Documents ingested before Phase 13 that ended `Failed` for a damaged file can still be reindexed (it fails again) |
+| Very large files | `Chunking:MaxChunksPerDocument` (default 2000) caps chunks per document; a warning reports truncation (ADR-0018) | `DocumentProcessor` |
+| Leaky logs | logs carry IDs and metrics only; a runtime integration test and a template scan fail the build if text, questions, prompts or tokens are logged (ADR-0018) | `LogRedactionTests`, `LogTemplateScanTests` |
+| Container images | API and web Dockerfiles; built on PRs, pushed to GHCR on `v*` tags (ADR-0018) | `.github/workflows/container-image.yml` |
+| Backups | `scripts/backup.sh` (encrypted pg_dump + originals) and `restore.sh`; restore covered by an integration test (ADR-0018) | [docs/backup-restore.md](backup-restore.md) |
 | Prompt injection | Invisible format characters stripped at ingestion (with a warning); system prompt rule 9 marks source text as untrusted data and each source is wrapped in `<<<SOURCE n>>>` delimiters; no tools, citations verified, plain-text answers ([docs/phase-10.md](phase-10.md#prompt-injection-hardening-10c)); 3 `injection` golden-set items | An output classifier or a larger model; documents ingested before the change keep their hidden characters until re-ingested |
 | Answer privacy | Restricted (Medical, Tax) passages only reach a loopback answer model; with a remote chat endpoint they are withheld with a notice and the rewriter gets no history ([ADR-0015](adr/0015-privacy-modes-and-cloud-consent.md)) | Stored earlier turns from a conversation started against a local endpoint are not re-checked if the endpoint is switched to remote mid-conversation |
 | Auth | Single local user, no auth | Local accounts if the app is ever exposed beyond localhost |

@@ -394,6 +394,22 @@ input[type="file"] {
   color: #5b3fd9;
 }
 
+.status-superseded {
+  background: #f1f1f3;
+  color: var(--muted);
+}
+
+.version-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #f1f1f3;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
 .page-block + .page-block {
   margin-top: 12px;
 }

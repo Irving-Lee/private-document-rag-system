@@ -26,7 +26,8 @@ public sealed class Document
         IEnumerable<string>? tags,
         DateOnly? documentDate,
         DateTimeOffset now,
-        bool cloudAllowed = false)
+        bool cloudAllowed = false,
+        int version = 1)
     {
         if (id == Guid.Empty)
         {
@@ -36,6 +37,7 @@ public sealed class Document
         ArgumentException.ThrowIfNullOrWhiteSpace(originalFileName);
         ArgumentException.ThrowIfNullOrWhiteSpace(storedFileName);
         ArgumentException.ThrowIfNullOrWhiteSpace(contentHash);
+        ArgumentOutOfRangeException.ThrowIfLessThan(version, 1);
 
         return new Document
         {
@@ -50,6 +52,7 @@ public sealed class Document
             Tags = tags is null ? [] : [.. tags],
             DocumentDate = documentDate,
             CloudAllowed = cloudAllowed,
+            Version = version,
             Status = DocumentStatus.Uploaded,
             CreatedAtUtc = now,
             UpdatedAtUtc = now
@@ -83,6 +86,12 @@ public sealed class Document
     /// local models only. Only matters when <c>Privacy:Mode</c> is <c>AllowCloud</c>.
     /// </summary>
     public bool CloudAllowed { get; private set; }
+
+    /// <summary>1 for the first upload of this file name; +1 for each later upload with the same name.</summary>
+    public int Version { get; private set; } = 1;
+
+    /// <summary>The document that replaced this one, or null while this version is the current one.</summary>
+    public Guid? SupersededById { get; private set; }
 
     public int PageCount { get; private set; }
 
@@ -123,6 +132,8 @@ public sealed class Document
 
     public bool CanReindex => Status is DocumentStatus.Ready or DocumentStatus.Failed;
 
+    public bool IsSuperseded => Status == DocumentStatus.Superseded;
+
     public void StartExtraction(DateTimeOffset now) => MoveTo(DocumentStatus.Extracting, now);
 
     public void StartChunking(DateTimeOffset now) => MoveTo(DocumentStatus.Chunking, now);
@@ -155,6 +166,11 @@ public sealed class Document
     /// </summary>
     public void MarkReady(int pageCount, int chunkCount, string? embeddingModelId, DateTimeOffset now)
     {
+        if (IsSuperseded)
+        {
+            throw new InvalidOperationException("A superseded document cannot become ready.");
+        }
+
         if (Status != DocumentStatus.Chunking && Status != DocumentStatus.Embedding)
         {
             throw new InvalidOperationException($"Cannot mark a {Status} document as ready.");
@@ -187,6 +203,12 @@ public sealed class Document
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(message);
 
+        if (IsSuperseded)
+        {
+            // Superseded wins over a late failure from an ingestion run that was still in flight.
+            return;
+        }
+
         if (Status is DocumentStatus.Ready)
         {
             throw new InvalidOperationException("A ready document cannot be marked as failed.");
@@ -216,6 +238,28 @@ public sealed class Document
         Status = DocumentStatus.Quarantined;
         QuarantineReason = reason;
         ErrorMessage = reason;
+        UpdatedAtUtc = now;
+    }
+
+    /// <summary>
+    /// Replaced by a newer upload with the same file name (ADR-0018). Allowed from any status,
+    /// including one still being ingested; the running processor then stops at its next status change.
+    /// </summary>
+    public void MarkSuperseded(Guid supersededById, DateTimeOffset now)
+    {
+        if (supersededById == Guid.Empty)
+        {
+            throw new ArgumentException("Superseding document id cannot be empty.", nameof(supersededById));
+        }
+
+        if (supersededById == Id)
+        {
+            throw new ArgumentException("A document cannot supersede itself.", nameof(supersededById));
+        }
+
+        Status = DocumentStatus.Superseded;
+        SupersededById = supersededById;
+        ErrorMessage = null;
         UpdatedAtUtc = now;
     }
 

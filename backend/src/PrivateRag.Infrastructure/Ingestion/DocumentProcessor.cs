@@ -202,7 +202,18 @@ public sealed class DocumentProcessor : IDocumentProcessor
                 DateTimeOffset.UtcNow);
 
             document.StartChunking(DateTimeOffset.UtcNow);
-            BuildChunks(document, pages);
+            var truncated = BuildChunks(document, pages);
+            if (truncated)
+            {
+                // Vault §6.2 "very large files": cap the chunk count and report (ADR-0018).
+                _logger.LogInformation(
+                    "Document {DocumentId}: chunk cap of {MaxChunks} reached; the rest of the text is not indexed",
+                    document.Id,
+                    _chunkingOptions.MaxChunksPerDocument);
+                document.SetWarning(
+                    HiddenText.Combine(document.Warning, ChunkCapWarning(_chunkingOptions.MaxChunksPerDocument)),
+                    DateTimeOffset.UtcNow);
+            }
 
             if (_embeddingPipeline is null)
             {
@@ -322,14 +333,28 @@ public sealed class DocumentProcessor : IDocumentProcessor
         }
     }
 
-    private void BuildChunks(Document document, IReadOnlyList<ExtractedPage> pages)
+    internal static string ChunkCapWarning(int maxChunks) =>
+        $"Only the first {maxChunks} chunks were indexed (Chunking:MaxChunksPerDocument). Split the file or raise the limit, then reindex.";
+
+    /// <summary>Returns true when the text was longer than the per-document chunk cap.</summary>
+    private bool BuildChunks(Document document, IReadOnlyList<ExtractedPage> pages)
     {
         var pageMap = PageMap.Create(pages.Select(page => page.Text).ToList());
         var now = DateTimeOffset.UtcNow;
         var title = ContextHeaderBuilder.BuildDocumentTitle(document.OriginalFileName, document.DocType.ToString());
 
-        foreach (var chunk in _textChunker.Split(pageMap.Text, _chunkingOptions))
+        var cap = _chunkingOptions.MaxChunksPerDocument;
+        using var chunks = _textChunker.Split(pageMap.Text, _chunkingOptions).GetEnumerator();
+        while (chunks.MoveNext())
         {
+            if (document.Chunks.Count >= cap)
+            {
+                // One more chunk exists past the cap: the file is truncated. A file that ends
+                // exactly at the cap is not reported as truncated.
+                return true;
+            }
+
+            var chunk = chunks.Current;
             var (pageStart, pageEnd) = pageMap.GetPageRange(chunk.Start, chunk.End);
             var header = ContextHeaderBuilder.Build(title, chunk.SectionPath);
             var entity = new DocumentChunk(
@@ -348,6 +373,8 @@ public sealed class DocumentProcessor : IDocumentProcessor
             document.Chunks.Add(entity);
             _db.DocumentChunks.Entry(entity).State = EntityState.Added;
         }
+
+        return false;
     }
 
     private static void ClearDerivedData(Document document)

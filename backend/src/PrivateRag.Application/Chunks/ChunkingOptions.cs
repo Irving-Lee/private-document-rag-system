@@ -15,6 +15,9 @@ public sealed class ChunkingOptions
     public const int DefaultMinSize = 1000;
     public const int DefaultOverlapSize = 200;
 
+    /// <summary>Vault §6.2 "very large files": chunks beyond this count are not indexed.</summary>
+    public const int DefaultMaxChunksPerDocument = 2000;
+
     /// <summary>Maximum length of a stored section path (database column is 512).</summary>
     public const int MaxSectionPathLength = 480;
 
@@ -28,6 +31,9 @@ public sealed class ChunkingOptions
     public int MinSize { get; set; } = DefaultMinSize;
 
     public int OverlapSize { get; set; } = DefaultOverlapSize;
+
+    /// <summary>Cap per document (ADR-0018): the text is chunked in order and dropped after this many chunks.</summary>
+    public int MaxChunksPerDocument { get; set; } = DefaultMaxChunksPerDocument;
 
     public void Validate()
     {
@@ -49,6 +55,11 @@ public sealed class ChunkingOptions
         if (OverlapSize < 0 || OverlapSize >= TargetSize)
         {
             throw new InvalidOperationException("Chunk overlap size must be between 0 (inclusive) and the target size (exclusive).");
+        }
+
+        if (MaxChunksPerDocument <= 0)
+        {
+            throw new InvalidOperationException("Chunk max chunks per document must be greater than 0.");
         }
     }
 

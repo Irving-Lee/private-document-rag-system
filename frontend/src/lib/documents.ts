@@ -11,7 +11,9 @@ export type DocumentStatus =
   | (typeof TRANSIENT_STATUSES)[number]
   | "Ready"
   | "Failed"
-  | "Quarantined";
+  | "Quarantined"
+  /** A newer upload with the same file name replaced this one (ADR-0018). */
+  | "Superseded";
 
 export const DOCUMENT_TYPES = [
   "Other",
@@ -47,6 +49,10 @@ export type DocumentSummary = {
   warning: string | null;
   /** Upload consent to send this document to a cloud embedding provider (ADR-0015). */
   cloudAllowed: boolean;
+  /** 1 for the first upload of this file name, +1 for each later one. */
+  version: number;
+  /** The document that replaced this one, or null while this version is current. */
+  supersededById: string | null;
 };
 
 export type DocumentPage = {

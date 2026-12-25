@@ -449,7 +449,14 @@ export default function DocumentsSection() {
                   return (
                     <tr key={document.id}>
                       <td>
-                        <div>{document.originalFileName}</div>
+                        <div>
+                          {document.originalFileName}
+                          {document.version > 1 && (
+                            <span className="version-tag" title="Uploaded version of this file name">
+                              v{document.version}
+                            </span>
+                          )}
+                        </div>
                         {document.tags.length > 0 && (
                           <div className="tag-list">
                             {document.tags.map((tag) => (
@@ -497,6 +504,11 @@ export default function DocumentsSection() {
                               then upload the new copy. Delete removes this one.
                             </p>
                           </div>
+                        )}
+                        {document.status === "Superseded" && (
+                          <p className="muted compact">
+                            Replaced by a newer upload of this file name. Not searched.
+                          </p>
                         )}
                         {document.status === "Ready" && document.warning && (
                           <p className="document-warning compact" role="status">

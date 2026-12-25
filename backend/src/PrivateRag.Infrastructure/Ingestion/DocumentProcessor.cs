@@ -43,7 +43,7 @@ public sealed class DocumentProcessor : IDocumentProcessor
         "The document is password-protected. Remove the password and upload it again.";
 
     internal const string CorruptMessage =
-        "The file could not be read: it is damaged or not a real Word document (.docx). Save it again from Word and upload it again.";
+        "The file could not be read: it is damaged or not a valid PDF or Word document (.docx). Save it again from the program that created it and upload the new copy.";
 
     private readonly AppDbContext _db;
     private readonly IFileStorage _fileStorage;
@@ -290,9 +290,10 @@ public sealed class DocumentProcessor : IDocumentProcessor
         }
         catch (CorruptDocumentException exception)
         {
-            // The file itself is the problem; it is kept so the user can replace it and reindex.
+            // Vault §5.2: an unreadable file is quarantined (terminal); the file is kept so the user can
+            // replace it and upload the fixed copy (a reindex would fail again, Phase 13, ADR-0017).
             _logger.LogWarning(exception, "Document {DocumentId} could not be read", documentId);
-            await FailAsync(document, quarantine: null, CorruptMessage, cancellationToken);
+            await FailAsync(document, quarantine: CorruptMessage, cancellationToken);
         }
         catch (EmbeddingProviderException exception)
         {

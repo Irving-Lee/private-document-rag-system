@@ -113,7 +113,7 @@ public sealed class IngestionEndToEndTests
     }
 
     [Fact]
-    public async Task UploadCorruptPdf_IsMarkedFailedAndCanBeReindexed()
+    public async Task UploadCorruptPdf_IsQuarantinedAndCannotBeReindexed()
     {
         if (!_fixture.Available)
         {
@@ -129,13 +129,12 @@ public sealed class IngestionEndToEndTests
         Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
         var id = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
 
-        var document = await TestApi.WaitForStatusAsync(client, id, "Failed");
-        Assert.False(string.IsNullOrWhiteSpace(document.GetProperty("errorMessage").GetString()));
+        var document = await TestApi.WaitForStatusAsync(client, id, "Quarantined");
+        Assert.False(string.IsNullOrWhiteSpace(document.GetProperty("quarantineReason").GetString()));
 
+        // Phase 13 (ADR-0017): Quarantined is terminal, so a reindex is refused instead of failing again.
         var reindex = await client.PostAsync($"/api/documents/{id}/reindex", null);
-        Assert.Equal(HttpStatusCode.Accepted, reindex.StatusCode);
-
-        await TestApi.WaitForStatusAsync(client, id, "Failed");
+        Assert.Equal(HttpStatusCode.Conflict, reindex.StatusCode);
     }
 
     [Fact]

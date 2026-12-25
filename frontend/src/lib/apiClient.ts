@@ -2,6 +2,37 @@ export const API_BASE_URL = (
   process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:5000"
 ).replace(/\/$/, "");
 
+const API_TOKEN_KEY = "vault-api-token";
+
+/** Phase 13 (ADR-0017): the local API token, kept only in this browser. */
+export function getApiToken(): string {
+  if (typeof window === "undefined") {
+    return "";
+  }
+
+  return window.localStorage.getItem(API_TOKEN_KEY) ?? "";
+}
+
+/** Saves (or, for an empty value, removes) the token and returns the stored value. */
+export function setApiToken(token: string): string {
+  const trimmed = token.trim();
+  if (typeof window !== "undefined") {
+    if (trimmed) {
+      window.localStorage.setItem(API_TOKEN_KEY, trimmed);
+    } else {
+      window.localStorage.removeItem(API_TOKEN_KEY);
+    }
+  }
+
+  return trimmed;
+}
+
+/** `Authorization` header for the stored token, or nothing when none is set. */
+export function authHeaders(): Record<string, string> {
+  const token = getApiToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 /** Error raised for non-2xx responses; message comes from the ProblemDetails body. */
 export class ApiError extends Error {
   readonly status: number;
@@ -45,6 +76,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
     response = await fetch(`${API_BASE_URL}${path}`, {
       cache: "no-store",
       ...init,
+      headers: { ...authHeaders(), ...((init?.headers as Record<string, string> | undefined) ?? {}) },
     });
   } catch {
     throw new ApiError(0, "Backend unreachable. Is the API running on port 5000?");

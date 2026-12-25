@@ -105,6 +105,11 @@ public sealed class DocumentTextExtractor : ITextExtractor
         {
             throw new EncryptedDocumentException("The PDF is password-protected.", exception);
         }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            // Vault §5.2: a damaged or fake PDF is unreadable; it is quarantined (ADR-0017).
+            throw new CorruptDocumentException("The PDF could not be read: it is damaged or not a valid PDF.", exception);
+        }
 
         var needsOcr = Enumerable.Range(0, pages.Count)
             .Where(index => CountNonWhitespace(texts[index]) < _options.MinTextCharacters)

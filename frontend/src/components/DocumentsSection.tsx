@@ -484,8 +484,19 @@ export default function DocumentsSection() {
                             {document.embeddedChunkCount}/{document.chunkCount} vectors &middot; {document.embeddingModel}
                           </p>
                         )}
-                        {document.errorMessage && document.status !== "Ready" && (
+                        {document.errorMessage && document.status !== "Ready" && document.status !== "Quarantined" && (
                           <p className="bad compact">{document.errorMessage}</p>
+                        )}
+                        {document.status === "Quarantined" && (
+                          <div role="status">
+                            <p className="bad compact">
+                              Quarantined: {document.quarantineReason ?? "the file could not be read"}
+                            </p>
+                            <p className="muted compact">
+                              Fix the file (for a password-protected PDF, save it again without the password),
+                              then upload the new copy. Delete removes this one.
+                            </p>
+                          </div>
                         )}
                         {document.status === "Ready" && document.warning && (
                           <p className="document-warning compact" role="status">

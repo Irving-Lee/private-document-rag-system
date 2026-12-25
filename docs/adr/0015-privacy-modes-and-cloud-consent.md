@@ -42,7 +42,7 @@ Restricted text also stays away from a non-local answer model, whatever the mode
 
 ### D4 – API token deferred
 
-Section 8.1 also lists other devices on the LAN as a threat. The API binds to localhost with `AllowedHosts=localhost` and CORS limited to `http://localhost:3000`, which already blocks cross-site and remote browser use. An API token for the remaining cases (other local processes) is planned for a later phase; it does not change the privacy mode.
+Section 8.1 also lists other devices on the LAN as a threat. The API binds to localhost with `AllowedHosts=localhost` and CORS limited to `http://localhost:3000`, which already blocks cross-site and remote browser use. An API token for the remaining cases (other local processes) was added in Phase 13: [ADR-0017](0017-api-token-and-quarantine.md); it does not change the privacy mode.
 
 ## Consequences
 

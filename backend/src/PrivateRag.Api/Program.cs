@@ -1,6 +1,7 @@
 namespace PrivateRag.Api;
 
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.OpenApi;
 using PrivateRag.Api.Errors;
 using PrivateRag.Api.Hosting;
 using PrivateRag.Application.Chunks;
@@ -22,7 +23,17 @@ public partial class Program
         var maxUploadBytes = builder.Configuration.GetValue("DocumentStorage:MaxFileSizeBytes", 10 * 1024 * 1024);
 
         builder.Services.AddControllers();
-        builder.Services.AddSwaggerGen();
+        builder.Services.AddOptions<ApiTokenOptions>()
+            .Bind(builder.Configuration.GetSection(ApiTokenOptions.SectionName))
+            .Validate(options => { options.Validate(); return true; })
+            .ValidateOnStart();
+        builder.Services.AddSwaggerGen(options =>
+            options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
+            {
+                Type = SecuritySchemeType.Http,
+                Scheme = "bearer",
+                Description = "Auth:ApiToken (leave empty when the server has no token)",
+            }));
         builder.Services.AddInfrastructure(builder.Configuration);
         builder.Services.AddEmbedding(builder.Configuration);
         builder.Services.AddSearch(builder.Configuration);
@@ -50,6 +61,13 @@ public partial class Program
 
         var app = builder.Build();
 
+        // ADR-0017: say whether the API is protected, never the token itself.
+        var tokenEnabled = app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<ApiTokenOptions>>().Value.ResolveToken() is not null;
+        app.Logger.Log(tokenEnabled ? LogLevel.Information : LogLevel.Warning,
+            tokenEnabled
+                ? "API token authentication is enabled"
+                : "API token authentication is disabled (Auth:ApiToken is empty); the API only listens on localhost");
+
         if (app.Environment.IsDevelopment())
         {
             app.UseSwagger();
@@ -58,6 +76,7 @@ public partial class Program
 
         app.UseExceptionHandler();
         app.UseCors(FrontendCorsPolicy);
+        app.UseMiddleware<ApiTokenMiddleware>();
 
         app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
         app.MapHealthChecks("/health/ready");

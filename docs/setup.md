@@ -60,6 +60,28 @@ or set `Encryption__MasterKey=<value>` for containers and CI.
 
 **Keep a copy of the key somewhere safe (a password manager).** Without it the stored files cannot be decrypted, and Vault cannot re-read a document (its text in PostgreSQL stays searchable until you reindex or delete it). If the key is lost, delete and re-upload the documents. Backups: PostgreSQL dumps contain extracted text and chunks in plaintext; keep them on an encrypted disk or in an encrypted archive, and keep the key in the same or a better-protected place than the backups.
 
+## 2b. API token (recommended)
+
+Vault can require a token on every API call (ADR-0017). Generate one and store it outside the repository:
+
+```bash
+openssl rand -base64 32        # macOS, Linux, WSL
+```
+
+```powershell
+# Windows PowerShell: 32 random bytes as base64
+[Convert]::ToBase64String((1..32 | ForEach-Object { Get-Random -Maximum 256 }))
+```
+
+```bash
+cd backend/src/PrivateRag.Api
+dotnet user-secrets set "Auth:ApiToken" "<the token>"
+```
+
+or set `Auth__ApiToken=<token>` for containers. Then open the Vault UI, click "API token" in the header and paste the same token once; it is kept only in that browser's local storage. Scripts send `Authorization: Bearer <token>` (or `X-Api-Token: <token>`). Health checks (`/health/live`, `/health/ready`) stay open for monitoring.
+
+The token must be at least 16 characters. With no token set the API still only listens on localhost, and the backend logs a warning at startup. Losing the token means setting a new one in both places.
+
 ### Key rotation
 
 1. Generate a new key.

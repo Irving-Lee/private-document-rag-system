@@ -18,7 +18,9 @@ public sealed record ConversationMessageDto(
     string? Model,
     long? TookMs,
     DateTimeOffset CreatedAt,
-    IReadOnlyList<AnswerSourceDto> Sources);
+    IReadOnlyList<AnswerSourceDto> Sources,
+    // Phase 12: the advice note for the cited Medical, Tax, Contract or Lease sources, or null.
+    string? Advice);
 
 public sealed record ConversationDto(
     Guid Id,
@@ -34,7 +36,9 @@ public sealed record ConversationAnswerDto(
     string? Notice,
     ConversationMessageDto Question,
     ConversationMessageDto Answer,
-    bool ProcessedLocally);
+    bool ProcessedLocally,
+    // Phase 12: confidence of this live answer; history messages do not store it.
+    string Confidence);
 
 /// <summary>Server-sent events of <c>POST /api/conversations/{id}/stream</c>.</summary>
 public abstract record ConversationStreamEvent

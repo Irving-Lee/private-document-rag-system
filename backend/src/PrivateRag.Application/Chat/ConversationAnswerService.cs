@@ -72,7 +72,7 @@ public sealed class ConversationAnswerService : IConversationAnswerService
 
         var stopwatch = Stopwatch.StartNew();
         string answer = string.Empty;
-        if (turn.Sources.Count > 0)
+        if (turn.HasEvidence)
         {
             try
             {
@@ -102,7 +102,7 @@ public sealed class ConversationAnswerService : IConversationAnswerService
         var stopwatch = Stopwatch.StartNew();
         var answer = new StringBuilder();
 
-        if (turn.Sources.Count > 0)
+        if (turn.HasEvidence)
         {
             await using var pieces = turn.Model.StreamAsync(turn.Messages, cancellationToken).GetAsyncEnumerator(cancellationToken);
             while (true)
@@ -175,6 +175,7 @@ public sealed class ConversationAnswerService : IConversationAnswerService
         var search = await _search.SearchAsync(searchRequest, cancellationToken);
         var (results, notice) = AnswerService.ApplyRestrictedPolicy(search.Results, search.Notice, _options);
         var sources = PromptBuilder.SelectContext(results, _options.MaxContextCharacters);
+        var evidence = AnswerService.HasEvidence(sources, _options);
 
         var messages = new List<ChatMessage> { ChatMessage.System(PromptBuilder.SystemPrompt) };
         messages.AddRange(history);
@@ -182,13 +183,20 @@ public sealed class ConversationAnswerService : IConversationAnswerService
             ? ChatMessage.User($"Question: {question}\n\nSources: none.")
             : ChatMessage.User(PromptBuilder.BuildUserMessage(question, sources)));
 
-        return new Turn(conversation, model, rewrite, question, searchRequest, search.Mode,
-            sources.Count == 0 ? notice ?? AnswerService.NoResultsNotice : notice, sources, messages);
+        // Same notice rules as the stateless service (Phase 12): no sources, too-weak passages, or the search notice.
+        var effectiveNotice = sources.Count == 0
+            ? notice == PrivacyPolicy.RestrictedSourcesNotice ? notice : AnswerService.NoResultsNotice
+            : evidence ? notice : AnswerService.NoEvidenceNotice;
+
+        return new Turn(conversation, model, rewrite, question, searchRequest, search.Mode, effectiveNotice,
+            sources, messages, evidence, AnswerService.TopSimilarity(results));
     }
 
     private async Task<ConversationAnswerDto> CompleteAsync(Turn turn, string rawAnswer, Stopwatch stopwatch, CancellationToken cancellationToken)
     {
-        var (text, cited, found) = PromptBuilder.ProcessAnswer(rawAnswer, turn.Sources);
+        var (text, cited, found) = turn.HasEvidence
+            ? PromptBuilder.ProcessAnswer(rawAnswer, turn.Sources)
+            : (turn.Sources.Count == 0 ? PromptBuilder.NotFoundAnswer : AnswerService.NoEvidenceAnswer, (IReadOnlyList<AnswerSourceDto>)[], false);
         stopwatch.Stop();
         await WriteAuditAsync(turn, found, cancellationToken);
         var now = _time.GetUtcNow();
@@ -221,7 +229,8 @@ public sealed class ConversationAnswerService : IConversationAnswerService
             AnswerService.ResolveNotice(turn.Notice, found),
             question.ToDto(questionId, []),
             answer.ToDto(answerId, cited),
-            PrivacyPolicy.AnswersAreLocal(_options));
+            PrivacyPolicy.AnswersAreLocal(_options),
+            AnswerService.Confidence(found, turn.TopSimilarity, _options));
     }
 
     /// <summary>FR-8: the conversation id, the question as typed and the context sent to the model. Failures are logged only.</summary>
@@ -260,7 +269,9 @@ public sealed class ConversationAnswerService : IConversationAnswerService
         string SearchMode,
         string? Notice,
         IReadOnlyList<PromptSource> Sources,
-        IReadOnlyList<ChatMessage> Messages);
+        IReadOnlyList<ChatMessage> Messages,
+        bool HasEvidence,
+        double? TopSimilarity);
 
     /// <summary>Assembles a message DTO before it is stored (ids are assigned on insert).</summary>
     private sealed record PendingMessage(
@@ -278,6 +289,6 @@ public sealed class ConversationAnswerService : IConversationAnswerService
             new(id, conversationId, Position, Role, Content, CreatedAt, SearchQuery, Found, Model, TookMs, SourcesJson);
 
         public ConversationMessageDto ToDto(Guid id, IReadOnlyList<AnswerSourceDto> sources) =>
-            new(id, Role, Content, SearchQuery, Found, Model, TookMs, CreatedAt, sources);
+            new(id, Role, Content, SearchQuery, Found, Model, TookMs, CreatedAt, sources, AnswerAdvice.For(sources.Select(s => s.DocType)));
     }
 }

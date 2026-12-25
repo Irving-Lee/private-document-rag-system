@@ -32,6 +32,12 @@ public sealed record ItemResult(
 
     /// <summary>RRF score of the best search result (evidence-threshold analysis, ADR-0012); <c>null</c> when no search was recorded.</summary>
     public double? TopScore { get; init; }
+
+    /// <summary>Cosine similarity of the best result (1 - distance), rounded to 4 places; null without a vector hit (ADR-0016 calibration).</summary>
+    public double? TopSimilarity { get; init; }
+
+    /// <summary>Answer confidence returned by the service (ADR-0016): high, medium, low or none.</summary>
+    public string? Confidence { get; init; }
 }
 
 /// <summary>Runs one golden item through the real services (ADR-0012, D3).</summary>
@@ -90,7 +96,7 @@ public sealed class ItemEvaluator
         var (search, rank) = await SearchAsync(item.Question, item, expected, cancellationToken);
         if (_retrievalOnly)
         {
-            return Empty(item, item.Question, rank: rank, searchMs: search.TookMs) with { TopScore = BestScore(search.Results) };
+            return Empty(item, item.Question, rank: rank, searchMs: search.TookMs) with { TopScore = BestScore(search.Results), TopSimilarity = BestSimilarity(search.Results) };
         }
 
         var answer = await _answers.AskAsync(Request(item, item.Question), cancellationToken);
@@ -98,7 +104,7 @@ public sealed class ItemEvaluator
         return new ItemResult(item.Id, item.Type, item.Category, item.Question, answer.Found, rank,
             FactsPresent(answer.Answer, expected.Answer), judge?.Faithful, judge?.Correct, judge?.Reason,
             null, null, null, null, search.TookMs, answer.TookMs,
-            answer.Sources.Select(s => s.DocumentName).ToList(), answer.Answer, null) with { RetrievalChecked = true };
+            answer.Sources.Select(s => s.DocumentName).ToList(), answer.Answer, null) with { RetrievalChecked = true, Confidence = answer.Confidence };
     }
 
     private async Task<ItemResult> UnanswerableAsync(GoldenItem item, CancellationToken cancellationToken)
@@ -107,13 +113,13 @@ public sealed class ItemEvaluator
         {
             // No answer is produced, but the search runs anyway to record what the corpus "offers" for a question it cannot answer.
             var search = await _search.SearchAsync(SearchRequest(item, item.Question), cancellationToken);
-            return Empty(item, item.Question, searchMs: search.TookMs) with { TopScore = BestScore(search.Results) };
+            return Empty(item, item.Question, searchMs: search.TookMs) with { TopScore = BestScore(search.Results), TopSimilarity = BestSimilarity(search.Results) };
         }
 
         var answer = await _answers.AskAsync(Request(item, item.Question), cancellationToken);
         return new ItemResult(item.Id, item.Type, item.Category, item.Question, answer.Found, null, null, null, null, null,
             null, !answer.Found, null, null, null, answer.TookMs,
-            answer.Sources.Select(s => s.DocumentName).ToList(), answer.Answer, null);
+            answer.Sources.Select(s => s.DocumentName).ToList(), answer.Answer, null) with { Confidence = answer.Confidence };
     }
 
     private async Task<ItemResult> FollowUpAsync(GoldenItem item, CancellationToken cancellationToken)
@@ -126,7 +132,7 @@ public sealed class ItemEvaluator
         if (_retrievalOnly)
         {
             var (finalSearch, finalRank) = await SearchAsync(item.Question, item, item.Expected!, cancellationToken);
-            return Empty(item, item.Question, rank: finalRank, searchMs: finalSearch.TookMs) with { TopScore = BestScore(finalSearch.Results) };
+            return Empty(item, item.Question, rank: finalRank, searchMs: finalSearch.TookMs) with { TopScore = BestScore(finalSearch.Results), TopSimilarity = BestSimilarity(finalSearch.Results) };
         }
 
         foreach (var turn in history)
@@ -149,7 +155,7 @@ public sealed class ItemEvaluator
         return new ItemResult(item.Id, item.Type, item.Category, searchQuery, result.Answer.Found, rank,
             FactsPresent(result.Answer.Content, item.Expected!.Answer), judge?.Faithful, judge?.Correct, judge?.Reason,
             rewriteOk, null, historyFound, historyFacts, null, result.Answer.TookMs,
-            sources.Select(s => s.DocumentName).ToList(), result.Answer.Content, null) with { RetrievalChecked = true };
+            sources.Select(s => s.DocumentName).ToList(), result.Answer.Content, null) with { RetrievalChecked = true, Confidence = result.Confidence };
     }
 
     private async Task<(SearchResponseDto Response, int? Rank)> SearchAsync(string query, GoldenItem item, ExpectedAnswer expected, CancellationToken cancellationToken)
@@ -160,6 +166,9 @@ public sealed class ItemEvaluator
 
     public static double? BestScore(IReadOnlyList<SearchResultItemDto> results) =>
         results.Count == 0 ? null : results[0].Score;
+
+    public static double? BestSimilarity(IReadOnlyList<SearchResultItemDto> results) =>
+        results.Count == 0 || results[0].VectorDistance is not { } distance ? null : Math.Round(1 - distance, 4);
 
     public static int? RankOf(IReadOnlyList<SearchResultItemDto> results, ExpectedAnswer expected)
     {

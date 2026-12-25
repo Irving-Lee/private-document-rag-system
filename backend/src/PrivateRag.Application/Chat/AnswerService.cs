@@ -30,6 +30,18 @@ public sealed class AnswerService : IAnswerService
 
     public const string NoResultsNotice = "No matching documents were found.";
 
+    /// <summary>
+    /// Phase 12: passages below <see cref="ChatOptions.MinEvidenceSimilarity"/> mean the model is not called;
+    /// with no passages at all the answer stays <see cref="PromptBuilder.NotFoundAnswer"/>.
+    /// </summary>
+    public const string NoEvidenceAnswer = "No relevant passages were found in your documents for this question.";
+    public const string NoEvidenceNotice = "The closest passages were too weak to answer from, so the model was not asked.";
+
+    public const string HighConfidence = "high";
+    public const string MediumConfidence = "medium";
+    public const string LowConfidence = "low";
+    public const string NoConfidence = "none";
+
     private readonly ISearchService _search;
     private readonly IChatModel? _model;
     private readonly ChatOptions _options;
@@ -57,15 +69,18 @@ public sealed class AnswerService : IAnswerService
 
     public async Task<AnswerResponseDto> AskAsync(AnswerRequest request, CancellationToken cancellationToken = default)
     {
-        var (searchRequest, sources, searchMode, notice) = await PrepareAsync(request, cancellationToken);
+        var prepared = await PrepareAsync(request, cancellationToken);
+        var searchRequest = prepared.Request;
+        var sources = prepared.Sources;
+        var searchMode = prepared.SearchMode;
         var model = RequireModel();
 
         var stopwatch = Stopwatch.StartNew();
         string answer = string.Empty;
         try
         {
-            // No matching passage: do not spend local model time, answer "not found" (same as streaming).
-            if (sources.Count > 0)
+            // No matching or strong enough passage: do not spend local model time (same as streaming).
+            if (HasEvidence(sources, _options))
             {
                 answer = await model.CompleteAsync(BuildMessages(searchRequest.Query!, sources), cancellationToken);
             }
@@ -79,7 +94,7 @@ public sealed class AnswerService : IAnswerService
             throw new ChatUnavailableException("The answer model returned an unusable response.", exception);
         }
 
-        var response = Finish(answer, sources, searchMode, notice, model.ModelId, stopwatch, PrivacyPolicy.AnswersAreLocal(_options));
+        var response = Finish(answer, prepared, model.ModelId, stopwatch, PrivacyPolicy.AnswersAreLocal(_options));
         await WriteAuditAsync(request.Question!, searchRequest, sources, searchMode, model, response.Found, cancellationToken);
         return response;
     }
@@ -88,12 +103,15 @@ public sealed class AnswerService : IAnswerService
         AnswerRequest request,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        var (searchRequest, sources, searchMode, notice) = await PrepareAsync(request, cancellationToken);
+        var prepared = await PrepareAsync(request, cancellationToken);
+        var searchRequest = prepared.Request;
+        var sources = prepared.Sources;
+        var searchMode = prepared.SearchMode;
         var model = RequireModel();
         var stopwatch = Stopwatch.StartNew();
         var answer = new StringBuilder();
 
-        if (sources.Count > 0)
+        if (HasEvidence(sources, _options))
         {
             await using var pieces = model.StreamAsync(BuildMessages(searchRequest.Query!, sources), cancellationToken).GetAsyncEnumerator(cancellationToken);
             while (true)
@@ -122,7 +140,7 @@ public sealed class AnswerService : IAnswerService
             }
         }
 
-        var response = Finish(answer.ToString(), sources, searchMode, notice, model.ModelId, stopwatch, PrivacyPolicy.AnswersAreLocal(_options));
+        var response = Finish(answer.ToString(), prepared, model.ModelId, stopwatch, PrivacyPolicy.AnswersAreLocal(_options));
         await WriteAuditAsync(request.Question!, searchRequest, sources, searchMode, model, response.Found, cancellationToken);
         yield return new AnswerStreamEvent.Done(response);
     }
@@ -145,7 +163,7 @@ public sealed class AnswerService : IAnswerService
         return (request.Question.Trim(), top);
     }
 
-    private async Task<(SearchRequest Request, IReadOnlyList<PromptSource> Sources, string SearchMode, string? Notice)> PrepareAsync(
+    private async Task<Prepared> PrepareAsync(
         AnswerRequest request,
         CancellationToken cancellationToken)
     {
@@ -156,7 +174,67 @@ public sealed class AnswerService : IAnswerService
         var search = await _search.SearchAsync(searchRequest, cancellationToken);
         var (results, notice) = ApplyRestrictedPolicy(search.Results, search.Notice, _options);
         var sources = PromptBuilder.SelectContext(results, _options.MaxContextCharacters);
-        return (searchRequest, sources, search.Mode, sources.Count == 0 ? notice ?? NoResultsNotice : notice);
+        var evidence = HasEvidence(sources, _options);
+        // No sources at all keeps the restricted explanation (ADR-0015) or "no matching documents";
+        // sources below the similarity threshold get the "too weak" explanation.
+        var effectiveNotice = sources.Count == 0
+            ? notice == PrivacyPolicy.RestrictedSourcesNotice ? notice : NoResultsNotice
+            : evidence ? notice : NoEvidenceNotice;
+        return new Prepared(searchRequest, search.Mode, sources, TopSimilarity(results), evidence, effectiveNotice);
+    }
+
+    /// <summary>Search outcome for one question, shared by the stateless and the conversation service.</summary>
+    public sealed record Prepared(
+        SearchRequest Request,
+        string SearchMode,
+        IReadOnlyList<PromptSource> Sources,
+        double? TopSimilarity,
+        bool HasEvidence,
+        string? Notice);
+
+    /// <summary>Cosine similarity of the best vector hit (1 - pgvector distance); null in keyword-only mode.</summary>
+    public static double? TopSimilarity(IReadOnlyList<SearchResultItemDto> results) =>
+        results.Count > 0 && results[0].VectorDistance is { } distance ? Math.Round(1 - distance, 4) : null;
+
+    /// <summary>
+    /// Phase 12 (Vault spec §7.1 evidence check): no sources, or a best vector hit below
+    /// <see cref="ChatOptions.MinEvidenceSimilarity"/> (when set), means "no evidence": the model is not called.
+    /// Keyword-only results have no similarity and are accepted.
+    /// </summary>
+    public static bool HasEvidence(IReadOnlyList<PromptSource> sources, ChatOptions options)
+    {
+        if (sources.Count == 0)
+        {
+            return false;
+        }
+
+        if (options.MinEvidenceSimilarity <= 0 || sources[0].Result.VectorDistance is not { } distance)
+        {
+            return true;
+        }
+
+        return 1 - distance >= options.MinEvidenceSimilarity;
+    }
+
+    /// <summary>Deterministic confidence from signals Vault already has (Phase 12, ADR-0016).</summary>
+    public static string Confidence(bool found, double? topSimilarity, ChatOptions options)
+    {
+        if (!found)
+        {
+            return NoConfidence;
+        }
+
+        if (topSimilarity is not { } similarity)
+        {
+            return MediumConfidence;
+        }
+
+        if (similarity >= options.HighConfidenceSimilarity)
+        {
+            return HighConfidence;
+        }
+
+        return similarity >= options.MediumConfidenceSimilarity ? MediumConfidence : LowConfidence;
     }
 
     /// <summary>
@@ -175,10 +253,11 @@ public sealed class AnswerService : IAnswerService
     }
 
     /// <summary>
-    /// "Not found" normally replaces the search notice, but the restricted-documents notice explains why.
+    /// "Not found" normally becomes "no matching documents"; any specific notice (restricted documents,
+    /// too-weak passages) explains more and is kept (Phase 12).
     /// </summary>
     public static string? ResolveNotice(string? notice, bool found) =>
-        found || notice == PrivacyPolicy.RestrictedSourcesNotice ? notice : NoResultsNotice;
+        found || notice is not null ? notice : NoResultsNotice;
 
     /// <summary>FR-8: records which chunks went to which model. An audit failure is logged, never shown to the user.</summary>
     private async Task WriteAuditAsync(
@@ -223,18 +302,19 @@ public sealed class AnswerService : IAnswerService
         ChatMessage.User(sources.Count == 0 ? $"Question: {question}\n\nSources: none." : PromptBuilder.BuildUserMessage(question, sources))
     ];
 
-    private static AnswerResponseDto Finish(
+    private AnswerResponseDto Finish(
         string answer,
-        IReadOnlyList<PromptSource> sources,
-        string searchMode,
-        string? notice,
+        Prepared prepared,
         string modelId,
         Stopwatch stopwatch,
         bool processedLocally)
     {
-        var (text, cited, found) = PromptBuilder.ProcessAnswer(answer, sources);
+        var (text, cited, found) = prepared.HasEvidence
+            ? PromptBuilder.ProcessAnswer(answer, prepared.Sources)
+            : (prepared.Sources.Count == 0 ? PromptBuilder.NotFoundAnswer : NoEvidenceAnswer, (IReadOnlyList<AnswerSourceDto>)[], false);
         stopwatch.Stop();
-        return new AnswerResponseDto(text, found, ResolveNotice(notice, found), searchMode, modelId,
-            stopwatch.ElapsedMilliseconds, cited, processedLocally);
+        return new AnswerResponseDto(text, found, ResolveNotice(prepared.Notice, found), prepared.SearchMode, modelId,
+            stopwatch.ElapsedMilliseconds, cited, processedLocally,
+            Confidence(found, prepared.TopSimilarity, _options), AnswerAdvice.For(cited.Select(c => c.DocType)));
     }
 }

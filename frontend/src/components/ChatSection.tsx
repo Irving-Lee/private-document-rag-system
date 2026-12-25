@@ -137,8 +137,18 @@ function AssistantMessage({
           </p>
         )}
 
+        {message.advice && <p className="advice-note">{message.advice}</p>}
+
         {message.tookMs !== null && (
           <p className="muted chat-meta">
+            {message.confidence && message.confidence !== "none" && (
+              <>
+                <span className={`confidence-badge confidence-${message.confidence}`}>
+                  {message.confidence} confidence
+                </span>{" "}
+                &middot;{" "}
+              </>
+            )}
             {message.sources.length} source{message.sources.length === 1 ? "" : "s"} &middot; {message.tookMs} ms
             {message.model && <> &middot; {message.model}</>}
             {message.processedLocally && <> &middot; <span className="privacy-badge">Processed locally</span></>}
@@ -318,7 +328,7 @@ export default function ChatSection() {
       setMessages((current) => [
         ...current,
         done.question,
-        { ...done.answer, processedLocally: done.processedLocally },
+        { ...done.answer, processedLocally: done.processedLocally, confidence: done.confidence },
       ]);
       setPending(null);
       setStreamText("");

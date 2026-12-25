@@ -50,6 +50,19 @@ public sealed class ChatOptions
     /// <summary>Conversations: refuse more messages after this many (409).</summary>
     public int MaxMessagesPerConversation { get; set; } = 200;
 
+    /// <summary>
+    /// Phase 12: when the best vector result's cosine similarity (1 - distance) is below this value, the
+    /// question is answered "no relevant passages" without calling the model. 0 disables the check;
+    /// keyword-only results have no similarity and are never rejected.
+    /// </summary>
+    public double MinEvidenceSimilarity { get; set; } = 0.45;
+
+    /// <summary>Confidence "high": found, at least one cited source, best similarity at or above this.</summary>
+    public double HighConfidenceSimilarity { get; set; } = 0.60;
+
+    /// <summary>Confidence "low" below this (still found); between the two thresholds it is "medium".</summary>
+    public double MediumConfidenceSimilarity { get; set; } = 0.45;
+
     public string ResolveEndpoint() => string.IsNullOrWhiteSpace(Endpoint) ? DefaultEndpoint : Endpoint.Trim().TrimEnd('/');
 
     public void Validate()
@@ -102,6 +115,17 @@ public sealed class ChatOptions
         if (MaxMessagesPerConversation is < 10 or > 2000)
         {
             throw new InvalidOperationException("Chat max messages per conversation must be between 10 and 2000.");
+        }
+
+        if (MinEvidenceSimilarity is < 0 or > 1)
+        {
+            throw new InvalidOperationException("Chat min evidence similarity must be between 0 and 1.");
+        }
+
+        if (HighConfidenceSimilarity is < 0 or > 1 || MediumConfidenceSimilarity is < 0 or > 1
+            || HighConfidenceSimilarity < MediumConfidenceSimilarity)
+        {
+            throw new InvalidOperationException("Chat confidence similarities must be between 0 and 1, high at or above medium.");
         }
 
         if (!Enabled)

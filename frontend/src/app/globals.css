@@ -872,3 +872,28 @@ p.document-warning.compact {
   margin-top: 12px;
   cursor: pointer;
 }
+
+.advice-note {
+  margin: 8px 0 0;
+  font-size: 0.9em;
+  font-style: italic;
+  color: var(--muted, #555);
+}
+
+.confidence-badge {
+  border-radius: 999px;
+  padding: 0 6px;
+  border: 1px solid currentColor;
+}
+
+.confidence-high {
+  color: var(--good, #2f7d32);
+}
+
+.confidence-medium {
+  color: #9a6700;
+}
+
+.confidence-low {
+  color: #b42318;
+}

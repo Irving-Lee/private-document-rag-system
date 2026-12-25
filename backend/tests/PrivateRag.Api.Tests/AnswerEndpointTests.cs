@@ -97,6 +97,28 @@ public sealed class AnswerEndpointTests
         var source = Assert.Single(body.GetProperty("sources").EnumerateArray());
         Assert.Equal("lease.md", source.GetProperty("documentName").GetString());
         Assert.Contains("[1]", body.GetProperty("answer").GetString());
+        // Phase 12 (ADR-0016): best similarity 0.9, cited Lease.
+        Assert.Equal("high", body.GetProperty("confidence").GetString());
+        Assert.Equal("This is a summary of your documents, not legal advice.", body.GetProperty("advice").GetString());
+    }
+
+    [Fact]
+    public async Task Ask_with_weak_evidence_does_not_call_the_model_and_returns_no_confidence()
+    {
+        var search = new StubSearchService();
+        var weak = Assert.Single(search.Results) with { VectorDistance = 0.6 }; // similarity 0.4 < 0.45
+        search.Results = [weak];
+        using var factory = Factory(chatEnabled: true, search);
+
+        var response = await factory.CreateClient().PostAsJsonAsync("/api/ask", new { question = "What is the monthly rent?" }, Json);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.False(body.GetProperty("found").GetBoolean());
+        Assert.Equal("none", body.GetProperty("confidence").GetString());
+        Assert.Equal("The closest passages were too weak to answer from, so the model was not asked.", body.GetProperty("notice").GetString());
+        Assert.Equal(0, body.GetProperty("sources").GetArrayLength());
+        Assert.Equal(JsonValueKind.Null, body.GetProperty("advice").ValueKind);
     }
 
     [Fact]

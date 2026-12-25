@@ -1,26 +1,26 @@
 {
-  "CreatedAt": "2026-12-24",
+  "CreatedAt": "2026-12-25",
   "Mode": "full",
   "EmbeddingModel": "bge-m3",
   "ChatModel": "qwen2.5:7b-instruct",
-  "Items": 92,
+  "Items": 93,
   "Tolerances": {
     "Retrieval": 0.05,
     "Answer": 0.03
   },
   "Metrics": {
-    "recallAt1": 0.9,
-    "recallAt3": 0.9875,
+    "recallAt1": 0.8888888889,
+    "recallAt3": 0.987654321,
     "recallAt8": 1.0,
-    "mrr": 0.9420833333333333,
+    "mrr": 0.9366255144,
     "refusalAccuracy": 1.0,
-    "factsAccuracy": 0.9620253164556962,
-    "answerAccuracy": 0.9605263157894737,
-    "faithfulness": 0.9473684210526315,
+    "factsAccuracy": 0.95,
+    "answerAccuracy": 0.9358974359,
+    "faithfulness": 0.9487179487,
     "rewriteAccuracy": 1.0,
-    "searchP50Ms": 8274,
-    "searchP95Ms": 8693,
-    "answerP50Ms": 89437,
-    "answerP95Ms": 125156
+    "searchP50Ms": 8295,
+    "searchP95Ms": 8742,
+    "answerP50Ms": 106855,
+    "answerP95Ms": 136466
   }
 }

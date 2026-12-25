@@ -115,6 +115,19 @@ public sealed class GoldenSetValidationTests
     }
 
     [Fact]
+    public void Also_documents_accept_answer_terms_from_older_versions_only_when_listed()
+    {
+        var documents = new[] { Document, new GoldenDocument("old.md", "Lease", ["eval"], "2020-03-01") };
+        var texts = new Dictionary<string, string> { ["lease.md"] = Texts()["lease.md"], ["old.md"] = "The monthly rent is 1,200 euro." };
+        GoldenItem Conflict(IReadOnlyList<string>? also) => new("i1", GoldenItem.Answerable, "conflict", "q", null,
+            new ExpectedAnswer("lease.md", ["monthly rent is 1,450 euro"], ["1,450", "1,200"], also), null, null, null);
+
+        Assert.Empty(new GoldenSet(1, documents, [Conflict(["old.md"])]).Validate(texts));
+        Assert.Contains(new GoldenSet(1, documents, [Conflict(null)]).Validate(texts), e => e.Contains("answer term not found", StringComparison.Ordinal));
+        Assert.Contains(new GoldenSet(1, documents, [Conflict(["missing.md"])]).Validate(texts), e => e.Contains("unknown document missing.md", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Unknown_documents_duplicate_ids_and_missing_documents_are_errors()
     {
         var unknown = new GoldenItem("i1", GoldenItem.Answerable, "x", "q", null, new ExpectedAnswer("other.md", ["x"], []), null, null, null);
@@ -163,12 +176,15 @@ public sealed class GoldenSetValidationTests
         var golden = GoldenSet.Load(path);
 
         Assert.Equal(1, golden.Version);
-        Assert.Equal(15, golden.Documents.Count);
-        Assert.Equal(92, golden.Items.Count);
-        Assert.Equal(72, golden.Items.Count(i => i.Type == GoldenItem.Answerable));
+        Assert.Equal(16, golden.Documents.Count);
+        Assert.Equal(93, golden.Items.Count);
+        Assert.Equal(73, golden.Items.Count(i => i.Type == GoldenItem.Answerable));
         Assert.Equal(12, golden.Items.Count(i => i.Type == GoldenItem.Unanswerable));
         Assert.Equal(8, golden.Items.Count(i => i.Type == GoldenItem.FollowUp));
         Assert.Equal(3, golden.Items.Count(i => i.Category == "injection"));
+        // Phase 12: a conflict item whose second answer term comes from the older version (alsoDocuments).
+        var conflict = Assert.Single(golden.Items, i => i.Category == "conflict");
+        Assert.Equal(["car-insurance-2022.md"], conflict.Expected!.AlsoDocuments);
         Assert.Contains(golden.Documents, d => d.File == "landlord-portal-newsletter.md");
         Assert.Contains(golden.Documents, d => d.File.EndsWith(".png", StringComparison.OrdinalIgnoreCase));
         Assert.Contains(golden.Documents, d => d.File.EndsWith(".docx", StringComparison.OrdinalIgnoreCase));

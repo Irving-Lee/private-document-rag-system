@@ -131,8 +131,13 @@ public sealed class ConversationsController : ControllerBase
         return status != 0;
     }
 
-    private static ConversationMessageDto ToDto(Domain.Entities.ConversationMessage message) =>
-        new(
+    private static ConversationMessageDto ToDto(Domain.Entities.ConversationMessage message)
+    {
+        var sources = message.Role == Domain.Entities.ConversationRoles.Assistant
+            ? Infrastructure.Chat.PostgresConversationStore.DeserializeSources(message.SourcesJson)
+            : (IReadOnlyList<AnswerSourceDto>)[];
+
+        return new(
             message.Id,
             message.Role,
             message.Content,
@@ -141,7 +146,7 @@ public sealed class ConversationsController : ControllerBase
             message.Model,
             message.TookMs,
             message.CreatedAt,
-            message.Role == Domain.Entities.ConversationRoles.Assistant
-                ? Infrastructure.Chat.PostgresConversationStore.DeserializeSources(message.SourcesJson)
-                : []);
+            sources,
+            AnswerAdvice.For(sources.Select(s => s.DocType)));
+    }
 }

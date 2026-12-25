@@ -13,7 +13,8 @@ public sealed record GoldenFilters(
 
 /// <param name="Evidence">Passages copied from the document; <see cref="Evidence"/>[0] decides retrieval relevance.</param>
 /// <param name="Answer">Terms that must appear in a correct answer (<c>a|b</c> = alternatives). Empty = judged only.</param>
-public sealed record ExpectedAnswer(string Document, IReadOnlyList<string> Evidence, IReadOnlyList<string> Answer);
+/// <summary><paramref name="AlsoDocuments"/>: older versions of the document; answer terms may come from any of them (Phase 12 conflict items).</summary>
+public sealed record ExpectedAnswer(string Document, IReadOnlyList<string> Evidence, IReadOnlyList<string> Answer, IReadOnlyList<string>? AlsoDocuments = null);
 
 public sealed record GoldenDocument(string File, string DocType, IReadOnlyList<string> Tags, string DocumentDate);
 
@@ -196,9 +197,22 @@ public sealed class GoldenSet
             }
         }
 
+        var others = new List<string>();
+        foreach (var file in expected.AlsoDocuments ?? [])
+        {
+            if (normalized.TryGetValue(file, out var otherText))
+            {
+                others.Add(otherText);
+            }
+            else
+            {
+                errors.Add($"{id}{label}: unknown document {file}");
+            }
+        }
+
         foreach (var term in expected.Answer)
         {
-            if (!ContainsTerm(text, term))
+            if (!ContainsTerm(text, term) && !others.Any(other => ContainsTerm(other, term)))
             {
                 errors.Add($"{id}{label}: answer term not found in {expected.Document}: '{term}'");
             }

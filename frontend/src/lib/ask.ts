@@ -14,6 +14,9 @@ export type AnswerSource = {
   text: string;
 };
 
+/** Deterministic confidence from the best passage similarity (ADR-0016). */
+export type AnswerConfidence = "high" | "medium" | "low" | "none";
+
 export type AnswerResponse = {
   answer: string;
   found: boolean;
@@ -24,6 +27,10 @@ export type AnswerResponse = {
   sources: AnswerSource[];
   /** The model ran on a loopback endpoint (ADR-0015). */
   processedLocally: boolean;
+  /** Phase 12 (Vault §7.1 / §11). */
+  confidence: AnswerConfidence;
+  /** Phase 12 (Vault §7.2): server-added "not medical, tax or legal advice" note, or null. */
+  advice: string | null;
 };
 
 export type AskRequest = {

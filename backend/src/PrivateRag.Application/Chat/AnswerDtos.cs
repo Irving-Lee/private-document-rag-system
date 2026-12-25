@@ -41,7 +41,11 @@ public sealed record AnswerResponseDto(
     string Model,
     long TookMs,
     IReadOnlyList<AnswerSourceDto> Sources,
-    bool ProcessedLocally);
+    bool ProcessedLocally,
+    // Phase 12: "high", "medium", "low" or "none" (ADR-0016).
+    string Confidence,
+    // Phase 12: "not medical or tax advice" / "not legal advice" note for Medical, Tax, Contract, Lease sources.
+    string? Advice);
 
 /// <summary>Server-sent events of <c>POST /api/ask/stream</c>: <c>delta</c>, then <c>done</c>, or <c>error</c>.</summary>
 public abstract record AnswerStreamEvent

@@ -1,5 +1,5 @@
 import { API_BASE_URL, ApiError, request } from "./apiClient";
-import type { AnswerSource } from "./ask";
+import type { AnswerConfidence, AnswerSource } from "./ask";
 
 export type ConversationSummary = {
   id: string;
@@ -21,6 +21,8 @@ export type ConversationMessage = {
   sources: AnswerSource[];
   /** Live answers only: the model ran on a loopback endpoint (ADR-0015). */
   processedLocally?: boolean;
+  confidence?: AnswerConfidence;
+  advice?: string | null;
 };
 
 export type Conversation = {
@@ -38,6 +40,8 @@ export type ConversationAnswer = {
   question: ConversationMessage;
   answer: ConversationMessage;
   processedLocally: boolean;
+  /** Live answers only: confidence from the best passage similarity (ADR-0016). */
+  confidence: AnswerConfidence;
 };
 
 export type ChatTurnRequest = {

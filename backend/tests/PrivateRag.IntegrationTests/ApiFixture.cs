@@ -151,6 +151,9 @@ public sealed class ApiFixture : IAsyncLifetime
             builder.UseSetting("Embedding:Model", Embedding.ModelId);
             builder.UseSetting("Chat:Enabled", "true");
             builder.UseSetting("Chat:Model", Chat.ModelId);
+            // Phase 12: the deterministic fake embeddings give low cosine similarities, so the evidence
+            // threshold (ADR-0016) is off here; it has its own unit tests and golden-set item.
+            builder.UseSetting("Chat:MinEvidenceSimilarity", "0");
             // TestServer has no socket, so the admin loopback check needs a remote address.
             builder.ConfigureServices(services => services.AddSingleton<IStartupFilter, LoopbackRemoteIpFilter>());
             builder.ConfigureTestServices(services =>

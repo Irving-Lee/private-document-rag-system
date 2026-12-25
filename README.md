@@ -23,6 +23,7 @@ A local-first system for ingesting private documents (leases, policies, contract
 | 10c | Prompt-injection hardening: hidden Unicode characters stripped at ingestion with a warning, system-prompt rule that source text is untrusted data, sources wrapped in delimiters, 3 `injection` golden-set items (15 documents, 92 items) ([phase notes](docs/phase-10.md#prompt-injection-hardening-10c)) | Done |
 | 10d | Restricted documents (Medical, Tax) are never sent to a non-local answer model; decrypted temp files are user-only (0600) on Unix ([ADR-0015](docs/adr/0015-privacy-modes-and-cloud-consent.md), [phase notes](docs/phase-10.md#restricted-documents-and-a-remote-answer-model-10d)) | Done |
 | 11 | Accuracy phase: full 92-item baseline, answer-prompt tuning (correctness 0.961, faithfulness 0.947; 370 Application tests), qwen2.5:14b documented as the accuracy option ([phase notes](docs/phase-11.md)) | Done |
+| 12 | Vault spec gaps, query pipeline: evidence threshold (no model call on weak passages), confidence (`high`/`medium`/`low`/`none`), conflicting versions shown with dates (prompt rule, dated source headers; the 7B misses the conflict item), "not medical, tax or legal advice" note; 93-item golden set ([ADR-0016](docs/adr/0016-evidence-confidence-and-answer-guidance.md), [phase notes](docs/phase-12.md)) | Done |
 
 ## Stack
 
@@ -47,8 +48,8 @@ backend/
   src/PrivateRag.Domain          Document aggregate, pages, chunks, lifecycle rules
   src/PrivateRag.Infrastructure  EF Core, file storage, PDF/Word/text extraction, OCR, queue, processor,
                                  embedding adapters (Ollama, Gemini), chat model (Ollama), conversation store
-  tests/PrivateRag.Application.Tests      structure parser, chunker, context header, page map, validator, embedding options, RRF, snippet, search validation, lifecycle, chat, conversations, the fallback, OCR and table rules, privacy policy, deletion scrubbing, hidden-text stripping, prompt delimiters, evaluation (370)
-  tests/PrivateRag.Api.Tests              health endpoints, configuration binding, search, ask and conversation endpoints (31)
+  tests/PrivateRag.Application.Tests      structure parser, chunker, context header, page map, validator, embedding options, RRF, snippet, search validation, lifecycle, chat, conversations, the fallback, OCR and table rules, privacy policy, deletion scrubbing, hidden-text stripping, prompt delimiters, evaluation, evidence threshold, confidence and advice notes (377)
+  tests/PrivateRag.Api.Tests              health endpoints, configuration binding, search, ask (with confidence and advice) and conversation endpoints (32)
   tests/PrivateRag.Infrastructure.Tests   adapters, health checks, batching, retries, embedding pipeline, query embedder, chat model, hybrid and Word extraction, OCR engine, privacy guards, file encryption, registration (107)
   tests/PrivateRag.TestSupport            fakes shared by the test projects (FakeEmbeddingModel, FakeChatModel, FakeSearchService, fakes for chat and conversations)
   tests/PrivateRag.IntegrationTests       end-to-end, pgvector storage, embedding pipeline, hybrid search, conversations, OCR, Word files, cloud consent, encryption, audit, deletion, prompt injection, temp-file permissions and remote chat endpoint filtering against real PostgreSQL (58)
@@ -101,11 +102,11 @@ Tests: `dotnet test backend/PrivateRag.slnx`. Retrieval quality: `dotnet run --p
 | `DELETE` | `/api/documents/{id}` | `204`, removes rows, stored file, vectors, audit references and answer sources (complete deletion) |
 | `POST` | `/api/search` | JSON `query`, `top`, `docTypes`, `tags`, `documentDateFrom`, `documentDateTo` → `{ mode, notice, tookMs, results }`; keyword-only when embedding is disabled or down; `400` invalid input |
 | `GET` | `/api/search/config` | semantic availability, keyword language, max `top` |
-| `POST` | `/api/ask` | JSON `question`, `top`, `docTypes`, `tags`, `documentDateFrom`, `documentDateTo` → `{ answer, found, notice, searchMode, model, tookMs, sources, processedLocally }` with verified citations; `400` invalid input, `503` model disabled or down |
+| `POST` | `/api/ask` | JSON `question`, `top`, `docTypes`, `tags`, `documentDateFrom`, `documentDateTo` → `{ answer, found, notice, searchMode, model, tookMs, sources, processedLocally, confidence, advice }` with verified citations (`confidence`: `high`/`medium`/`low`/`none`; `advice`: null or a short "not medical, tax or legal advice" note, ADR-0016); `400` invalid input, `503` model disabled or down |
 | `POST` | `/api/ask/stream` | same input, `text/event-stream` events `delta`, `done`, `error` |
 | `GET` | `/api/system/llm-status` | answer model: enabled, model, endpoint, reachable |
 | `POST` | `/api/conversations` | `201` new conversation; `GET /api/conversations` lists them, `GET`/`DELETE /api/conversations/{id}` load (`404` if missing) or delete (`204`) |
-| `POST` | `/api/conversations/{id}/ask` | JSON `question` + filters → `{ conversationId, title, notice, question, answer, processedLocally }`; follow-ups are rewritten for search; `400`, `404`, `409` full, `503` model down |
+| `POST` | `/api/conversations/{id}/ask` | JSON `question` + filters → `{ conversationId, title, notice, question, answer, processedLocally, confidence }` (messages carry `advice`); follow-ups are rewritten for search; `400`, `404`, `409` full, `503` model down |
 | `POST` | `/api/conversations/{id}/stream` | same input, `text/event-stream` events `meta` (`searchQuery`, `rewritten`, `fallback`), `delta`, `done`, `error` |
 | `GET` | `/api/system/embedding-status` | enabled, provider, model, dimensions, reachable (no secrets) |
 | `GET` | `/api/system/ocr-status` | OCR enabled, Tesseract available, version, languages (no paths) |
@@ -137,12 +138,13 @@ Documents with an identical content hash are not stored twice; the upload return
 
 - [Architecture](docs/architecture.md)
 - [Local setup and troubleshooting](docs/setup.md)
-- Phase notes: [Phase 1](docs/phase-1.md), [Phase 2](docs/phase-2.md), [Phase 3](docs/phase-3.md), [Phase 3.1](docs/phase-3-1.md), [Phase 4](docs/phase-4.md), [Phase 5](docs/phase-5.md), [Phase 6](docs/phase-6.md), [Phase 7](docs/phase-7.md), [Phase 8](docs/phase-8.md), [Phase 9](docs/phase-9.md), [Phase 10 (M4 privacy)](docs/phase-10.md)
+- Phase notes: [Phase 1](docs/phase-1.md), [Phase 2](docs/phase-2.md), [Phase 3](docs/phase-3.md), [Phase 3.1](docs/phase-3-1.md), [Phase 4](docs/phase-4.md), [Phase 5](docs/phase-5.md), [Phase 6](docs/phase-6.md), [Phase 7](docs/phase-7.md), [Phase 8](docs/phase-8.md), [Phase 9](docs/phase-9.md), [Phase 10 (M4 privacy)](docs/phase-10.md), [Phase 11 (accuracy)](docs/phase-11.md), [Phase 12 (spec gaps)](docs/phase-12.md)
 - Answers with citations: [ADR-0010](docs/adr/0010-answers-with-verified-citations.md)
 - Follow-up conversations: [ADR-0011](docs/adr/0011-follow-up-conversations.md)
 - OCR and tables: [ADR-0013](docs/adr/0013-ocr-and-table-extraction.md)
 - Word files: [ADR-0014](docs/adr/0014-docx-extraction.md)
 - Privacy modes and cloud consent: [ADR-0015](docs/adr/0015-privacy-modes-and-cloud-consent.md)
+- Evidence threshold, confidence, conflict rule and advice note: [ADR-0016](docs/adr/0016-evidence-confidence-and-answer-guidance.md)
 - Encryption at rest, audit log and deletion: [ADR-0006](docs/adr/0006-encryption-at-rest.md)
 - Evaluation harness: [ADR-0012](docs/adr/0012-rag-evaluation-harness.md)
-- Architecture decision records: [modular monolith](docs/adr/0001-modular-monolith.md), [pgvector](docs/adr/0002-vector-store-pgvector.md), [local-first LLM](docs/adr/0003-local-first-llm.md), [React UI](docs/adr/0004-ui-react-nextjs.md), [fixed-window chunking (superseded)](docs/adr/0005-chunking-strategy.md), [encryption at rest](docs/adr/0006-encryption-at-rest.md), [PDF library](docs/adr/0007-pdf-library-pdfpig.md), [structure-aware chunking and embeddings](docs/adr/0008-structure-aware-chunking-and-embeddings.md), [hybrid search](docs/adr/0009-hybrid-search.md), [answers with citations](docs/adr/0010-answers-with-verified-citations.md), [follow-up conversations](docs/adr/0011-follow-up-conversations.md), [evaluation harness](docs/adr/0012-rag-evaluation-harness.md), [OCR and tables](docs/adr/0013-ocr-and-table-extraction.md), [Word files](docs/adr/0014-docx-extraction.md), [privacy modes](docs/adr/0015-privacy-modes-and-cloud-consent.md)
+- Architecture decision records: [modular monolith](docs/adr/0001-modular-monolith.md), [pgvector](docs/adr/0002-vector-store-pgvector.md), [local-first LLM](docs/adr/0003-local-first-llm.md), [React UI](docs/adr/0004-ui-react-nextjs.md), [fixed-window chunking (superseded)](docs/adr/0005-chunking-strategy.md), [encryption at rest](docs/adr/0006-encryption-at-rest.md), [PDF library](docs/adr/0007-pdf-library-pdfpig.md), [structure-aware chunking and embeddings](docs/adr/0008-structure-aware-chunking-and-embeddings.md), [hybrid search](docs/adr/0009-hybrid-search.md), [answers with citations](docs/adr/0010-answers-with-verified-citations.md), [follow-up conversations](docs/adr/0011-follow-up-conversations.md), [evaluation harness](docs/adr/0012-rag-evaluation-harness.md), [OCR and tables](docs/adr/0013-ocr-and-table-extraction.md), [Word files](docs/adr/0014-docx-extraction.md), [privacy modes](docs/adr/0015-privacy-modes-and-cloud-consent.md), [evidence, confidence and answer guidance](docs/adr/0016-evidence-confidence-and-answer-guidance.md)

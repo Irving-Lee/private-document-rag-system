@@ -40,6 +40,9 @@ public sealed class ApiFixture : IAsyncLifetime
 
     public string? ConnectionString { get; private set; }
 
+    /// <summary>The Testcontainers database, or null when the external-connection fallback is used.</summary>
+    public PostgreSqlContainer? Postgres => _postgres;
+
     /// <summary>Test-only master key for stored-file encryption (ADR-0006).</summary>
     public const string TestKey = "dmF1bHQtY2ktdGVzdC1rZXktMDAwMDAwMDAwMDAwMDA=";
 
@@ -61,6 +64,22 @@ public sealed class ApiFixture : IAsyncLifetime
             builder.UseSetting("Encryption:MasterKey", TestKey);
             builder.UseSetting("Embedding:Enabled", "false");
             builder.UseSetting("Chat:Enabled", "false");
+            builder.ConfigureServices(services => services.AddSingleton<IStartupFilter, LoopbackRemoteIpFilter>());
+        });
+
+    /// <summary>
+    /// An API host on the same database with a small per-document chunk cap (ADR-0018). Dispose it after use.
+    /// </summary>
+    public WebApplicationFactory<Program> CreateApiWithChunkCap(int maxChunksPerDocument) =>
+        new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("ConnectionStrings:DefaultConnection", ConnectionString);
+            builder.UseSetting("DocumentStorage:BasePath", Path.Combine(Path.GetTempPath(), "privaterag-it-cap-" + Guid.NewGuid().ToString("N")));
+            builder.UseSetting("Urls", "http://localhost:0");
+            builder.UseSetting("Encryption:MasterKey", TestKey);
+            builder.UseSetting("Embedding:Enabled", "false");
+            builder.UseSetting("Chat:Enabled", "false");
+            builder.UseSetting("Chunking:MaxChunksPerDocument", maxChunksPerDocument.ToString(System.Globalization.CultureInfo.InvariantCulture));
             builder.ConfigureServices(services => services.AddSingleton<IStartupFilter, LoopbackRemoteIpFilter>());
         });
 

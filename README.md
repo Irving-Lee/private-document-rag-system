@@ -25,6 +25,7 @@ A local-first system for ingesting private documents (leases, policies, contract
 | 11 | Accuracy phase: full 92-item baseline, answer-prompt tuning (correctness 0.961, faithfulness 0.947; 370 Application tests), qwen2.5:14b documented as the accuracy option ([phase notes](docs/phase-11.md)) | Done |
 | 12 | Vault spec gaps, query pipeline: evidence threshold (no model call on weak passages), confidence (`high`/`medium`/`low`/`none`), conflicting versions shown with dates (prompt rule, dated source headers; the 7B misses the conflict item), "not medical, tax or legal advice" note; 93-item golden set ([ADR-0016](docs/adr/0016-evidence-confidence-and-answer-guidance.md), [phase notes](docs/phase-12.md)) | Done |
 | 13 | Vault spec gaps, security and ingestion: local API token (`Auth:ApiToken`, Bearer or `X-Api-Token`, constant-time check), `Quarantined` for password-protected and unreadable files ([ADR-0017](docs/adr/0017-api-token-and-quarantine.md), [phase notes](docs/phase-13.md)) | Done |
+| 14 | Vault spec gaps, the last five: log-redaction tests (runtime and a template scan), per-document chunk cap with a warning, new version for a re-uploaded file name (`Superseded`), container images on tags, encrypted backup scripts and a pg_dump/pg_restore test ([ADR-0018](docs/adr/0018-versioning-chunk-cap-log-redaction-images-backups.md), [backup guide](docs/backup-restore.md), [phase notes](docs/phase-14.md)) | Done |
 
 ## Stack
 
@@ -50,16 +51,18 @@ backend/
   src/PrivateRag.Infrastructure  EF Core, file storage, PDF/Word/text extraction, OCR, queue, processor,
                                  embedding adapters (Ollama, Gemini), chat model (Ollama), conversation store
   tests/PrivateRag.Application.Tests      structure parser, chunker, context header, page map, validator, embedding options, RRF, snippet, search validation, lifecycle, chat, conversations, the fallback, OCR and table rules, privacy policy, deletion scrubbing, hidden-text stripping, prompt delimiters, evaluation, evidence threshold, confidence and advice notes (377)
-  tests/PrivateRag.Api.Tests              health endpoints, configuration binding, search, ask (with confidence and advice), conversation endpoints, the API token gate (41)
+  tests/PrivateRag.Api.Tests              health endpoints, configuration binding, search, ask (with confidence and advice), conversation endpoints, the API token gate and the log-template scan (42)
   tests/PrivateRag.Infrastructure.Tests   adapters, health checks, batching, retries, embedding pipeline, query embedder, chat model, hybrid and Word extraction, OCR engine, privacy guards, file encryption, registration (107)
   tests/PrivateRag.TestSupport            fakes shared by the test projects (FakeEmbeddingModel, FakeChatModel, FakeSearchService, fakes for chat and conversations)
-  tests/PrivateRag.IntegrationTests       end-to-end, pgvector storage, embedding pipeline, hybrid search, conversations, OCR, Word files, cloud consent, encryption, audit, deletion, prompt injection, temp-file permissions, remote chat endpoint filtering and quarantine against real PostgreSQL (60)
+  tests/PrivateRag.IntegrationTests       end-to-end, pgvector storage, embedding pipeline, hybrid search, conversations, OCR, Word files, cloud consent, encryption, audit, deletion, prompt injection, temp-file permissions, remote chat endpoint filtering, quarantine, versioning, chunk cap, log redaction and backup/restore against real PostgreSQL (65)
   tests/PrivateRag.Evaluation             console runner for the golden set (not a test project)
 frontend/                        Next.js UI (src/app, src/components, src/lib)
 samples/eval/                    synthetic evaluation corpus, golden.json, baselines
 docs/                            architecture, setup, phase notes, adr/
 .github/workflows/ci.yml         backend + frontend + retrieval evaluation CI
 docker-compose.yml               local PostgreSQL with pgvector
+backend/src/PrivateRag.Api/Dockerfile, frontend/Dockerfile, .github/workflows/container-image.yml
+scripts/backup.sh, scripts/restore.sh   encrypted backup and restore (docs/backup-restore.md)
 ```
 
 ## Quick start
@@ -94,7 +97,7 @@ Tests: `dotnet test backend/PrivateRag.slnx`. Retrieval quality: `dotnet run --p
 
 | Method | Route | Result |
 |---|---|---|
-| `POST` | `/api/documents` | multipart `file`, `docType`, `tags`, `documentDate`, `cloudAllowed` (consent for cloud embedding) → `202` accepted, `200` if the identical file already exists, `400` validation |
+| `POST` | `/api/documents` | multipart `file`, `docType`, `tags`, `documentDate`, `cloudAllowed` (consent for cloud embedding) → `202` accepted, `200` if the identical file already exists, `400` validation; a different file with the same name becomes version *n+1* and the older version is set to `Superseded` (ADR-0018) |
 | `GET` | `/api/documents` | list with status, type, tags, pages, chunk/embedded counts, embedding model, `cloudAllowed`, error message, `warning` (e.g. low OCR confidence, hidden characters removed) |
 | `GET` | `/api/documents/config` | allowed extensions, size and name limits, document types |
 | `GET` | `/api/documents/{id}` | one document (`404` if missing) |
@@ -128,6 +131,7 @@ Tests: `dotnet test backend/PrivateRag.slnx`. Retrieval quality: `dotnet run --p
 Uploaded → Extracting → Chunking → Embedding → Ready
           ↘ Failed  (retryable via reindex)
           ↘ Quarantined (password-protected or unreadable file; terminal, fix the file and upload the new copy)
+          ↘ Superseded (a newer upload with the same file name; terminal, never searched)
 
 The Embedding step is skipped when Embedding:Enabled is false (Ready then means "chunked"),
 and for cloud embedding without consent or for Medical/Tax documents (ADR-0015).
@@ -141,7 +145,7 @@ Documents with an identical content hash are not stored twice; the upload return
 
 - [Architecture](docs/architecture.md)
 - [Local setup and troubleshooting](docs/setup.md)
-- Phase notes: [Phase 1](docs/phase-1.md), [Phase 2](docs/phase-2.md), [Phase 3](docs/phase-3.md), [Phase 3.1](docs/phase-3-1.md), [Phase 4](docs/phase-4.md), [Phase 5](docs/phase-5.md), [Phase 6](docs/phase-6.md), [Phase 7](docs/phase-7.md), [Phase 8](docs/phase-8.md), [Phase 9](docs/phase-9.md), [Phase 10 (M4 privacy)](docs/phase-10.md), [Phase 11 (accuracy)](docs/phase-11.md), [Phase 12 (spec gaps)](docs/phase-12.md), [Phase 13 (spec gaps)](docs/phase-13.md)
+- Phase notes: [Phase 1](docs/phase-1.md), [Phase 2](docs/phase-2.md), [Phase 3](docs/phase-3.md), [Phase 3.1](docs/phase-3-1.md), [Phase 4](docs/phase-4.md), [Phase 5](docs/phase-5.md), [Phase 6](docs/phase-6.md), [Phase 7](docs/phase-7.md), [Phase 8](docs/phase-8.md), [Phase 9](docs/phase-9.md), [Phase 10 (M4 privacy)](docs/phase-10.md), [Phase 11 (accuracy)](docs/phase-11.md), [Phase 12 (spec gaps)](docs/phase-12.md), [Phase 13 (spec gaps)](docs/phase-13.md), [Phase 14 (spec gaps)](docs/phase-14.md)
 - Answers with citations: [ADR-0010](docs/adr/0010-answers-with-verified-citations.md)
 - Follow-up conversations: [ADR-0011](docs/adr/0011-follow-up-conversations.md)
 - OCR and tables: [ADR-0013](docs/adr/0013-ocr-and-table-extraction.md)
@@ -149,6 +153,7 @@ Documents with an identical content hash are not stored twice; the upload return
 - Privacy modes and cloud consent: [ADR-0015](docs/adr/0015-privacy-modes-and-cloud-consent.md)
 - Evidence threshold, confidence, conflict rule and advice note: [ADR-0016](docs/adr/0016-evidence-confidence-and-answer-guidance.md)
 - API token and quarantine status: [ADR-0017](docs/adr/0017-api-token-and-quarantine.md)
+- Versions, chunk cap, log redaction, images and backups: [ADR-0018](docs/adr/0018-versioning-chunk-cap-log-redaction-images-backups.md), [backup guide](docs/backup-restore.md)
 - Encryption at rest, audit log and deletion: [ADR-0006](docs/adr/0006-encryption-at-rest.md)
 - Evaluation harness: [ADR-0012](docs/adr/0012-rag-evaluation-harness.md)
 - Architecture decision records: [modular monolith](docs/adr/0001-modular-monolith.md), [pgvector](docs/adr/0002-vector-store-pgvector.md), [local-first LLM](docs/adr/0003-local-first-llm.md), [React UI](docs/adr/0004-ui-react-nextjs.md), [fixed-window chunking (superseded)](docs/adr/0005-chunking-strategy.md), [encryption at rest](docs/adr/0006-encryption-at-rest.md), [PDF library](docs/adr/0007-pdf-library-pdfpig.md), [structure-aware chunking and embeddings](docs/adr/0008-structure-aware-chunking-and-embeddings.md), [hybrid search](docs/adr/0009-hybrid-search.md), [answers with citations](docs/adr/0010-answers-with-verified-citations.md), [follow-up conversations](docs/adr/0011-follow-up-conversations.md), [evaluation harness](docs/adr/0012-rag-evaluation-harness.md), [OCR and tables](docs/adr/0013-ocr-and-table-extraction.md), [Word files](docs/adr/0014-docx-extraction.md), [privacy modes](docs/adr/0015-privacy-modes-and-cloud-consent.md), [evidence, confidence and answer guidance](docs/adr/0016-evidence-confidence-and-answer-guidance.md), [API token and quarantine](docs/adr/0017-api-token-and-quarantine.md)

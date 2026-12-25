@@ -337,6 +337,9 @@ The first command checks the golden set against the documents (no database or mo
 | Upload returns `413`/connection reset | File larger than the configured limit (10 MB plus form overhead) |
 | Document stuck in `Uploaded` | The worker logs show the error; documents left transient are resumed on the next API start |
 | `Quarantined` document | Encrypted PDF or Word file; remove the password and upload again |
+| Document shows `Superseded` | A newer upload with the same file name replaced it. Upload the older file again (as a new version), or delete it |
+| Warning "Only the first N chunks were indexed" | The file is larger than `Chunking:MaxChunksPerDocument`. Split it or raise the limit, then reindex |
+| Backup or restore | See [docs/backup-restore.md](backup-restore.md) |
 | CORS error in the browser | Frontend origin missing from `Cors:AllowedOrigins` |
 | `Failed`: "OCR is not available: install Tesseract..." | Tesseract is not on `PATH`; install it (section 4a) or set `Ocr:ExecutablePath`, then reindex the document |
 | `Failed`: "OCR did not finish in time" | A page took longer than `Ocr:TimeoutSecondsPerPage`; raise it or upload a smaller file, then reindex |

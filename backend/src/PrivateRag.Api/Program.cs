@@ -66,7 +66,7 @@ public partial class Program
         app.Logger.Log(tokenEnabled ? LogLevel.Information : LogLevel.Warning,
             tokenEnabled
                 ? "API token authentication is enabled"
-                : "API token authentication is disabled (Auth:ApiToken is empty); the API only listens on localhost");
+                : $"API token authentication is disabled (Auth:ApiToken is empty); the API binds to {app.Configuration["Urls"] ?? "the default URLs"}. Bind to localhost only, or set a token.");
 
         if (app.Environment.IsDevelopment())
         {

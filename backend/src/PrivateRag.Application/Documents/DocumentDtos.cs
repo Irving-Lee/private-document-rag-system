@@ -21,7 +21,9 @@ public sealed record DocumentSummaryDto(
     int EmbeddedChunkCount,
     string? EmbeddingModel,
     string? Warning,
-    bool CloudAllowed);
+    bool CloudAllowed,
+    int Version = 1,
+    Guid? SupersededById = null);
 
 public sealed record UploadResultDto(DocumentSummaryDto Document, bool IsDuplicate);
 

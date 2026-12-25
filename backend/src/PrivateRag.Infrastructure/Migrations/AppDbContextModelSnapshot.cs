@@ -17,7 +17,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261223135902_AddQueryAudit";
+    public override string LastMigrationId => "20261225152720_AddDocumentVersioning";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -211,6 +211,10 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("character varying(256)")
                     .HasColumnName("stored_file_name");
 
+                b.Property<Guid?>("SupersededById")
+                    .HasColumnType("uuid")
+                    .HasColumnName("superseded_by_id");
+
                 b.Property<List<string>>("Tags")
                     .IsRequired()
                     .HasColumnType("text[]")
@@ -219,6 +223,12 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateTimeOffset?>("UpdatedAtUtc")
                     .HasColumnType("timestamp with time zone")
                     .HasColumnName("updated_at_utc");
+
+                b.Property<int>("Version")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("integer")
+                    .HasDefaultValue(1)
+                    .HasColumnName("version");
 
                 b.Property<string>("Warning")
                     .HasMaxLength(500)
@@ -233,6 +243,12 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("CreatedAtUtc")
                     .HasDatabaseName("ix_documents_created_at_utc");
+
+                b.HasIndex("OriginalFileName")
+                    .HasDatabaseName("ix_documents_original_file_name");
+
+                b.HasIndex("SupersededById")
+                    .IsUnique();
 
                 var index = b.HasIndex("Tags")
                     .HasDatabaseName("ix_documents_tags");
@@ -461,6 +477,14 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
 
                 b.Navigation("Conversation");
+            });
+
+        modelBuilder.Entity("PrivateRag.Domain.Entities.Document", b =>
+            {
+                b.HasOne("PrivateRag.Domain.Entities.Document", null)
+                    .WithOne()
+                    .HasForeignKey("PrivateRag.Domain.Entities.Document", "SupersededById")
+                    .OnDelete(DeleteBehavior.SetNull);
             });
 
         modelBuilder.Entity("PrivateRag.Domain.Entities.DocumentChunk", b =>

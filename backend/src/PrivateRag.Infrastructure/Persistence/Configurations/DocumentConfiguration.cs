@@ -34,12 +34,20 @@ public sealed class DocumentConfiguration : IEntityTypeConfiguration<Document>
         builder.Property(document => document.Warning).HasColumnName("warning").HasMaxLength(Document.MaxWarningLength);
 
         builder.Property(document => document.CloudAllowed).HasColumnName("cloud_allowed").IsRequired();
+        builder.Property(document => document.Version).HasColumnName("version").HasDefaultValue(1).IsRequired();
+        builder.Property(document => document.SupersededById).HasColumnName("superseded_by_id");
         builder.Property(document => document.CreatedAtUtc).HasColumnName("created_at_utc").IsRequired();
         builder.Property(document => document.UpdatedAtUtc).HasColumnName("updated_at_utc");
         builder.Property(document => document.ProcessedAtUtc).HasColumnName("processed_at_utc");
 
         builder.HasIndex(document => document.CreatedAtUtc).HasDatabaseName("ix_documents_created_at_utc");
         builder.HasIndex(document => document.ContentHash).IsUnique().HasDatabaseName(ContentHashIndexName);
+        builder.HasIndex(document => document.OriginalFileName).HasDatabaseName("ix_documents_original_file_name");
+        // A version chain never loops back on itself (the replacement is a different row).
+        builder.HasOne<Document>()
+            .WithOne()
+            .HasForeignKey<Document>(document => document.SupersededById)
+            .OnDelete(DeleteBehavior.SetNull);
         builder.HasIndex(document => document.Tags).HasDatabaseName("ix_documents_tags").HasMethod("gin");
 
         builder.HasMany(document => document.Pages)
